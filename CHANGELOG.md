@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Incoming (Rage, 1998; GOG's build) plays: MCI `cdaudio` plays the game's
+  `[media] cd_tracks` (Ogg here) with TMSF positions, pause and MM_MCINOTIFY,
+  also through GOG's renamed WinMM `WIN32.dll`; complex mipmap textures get
+  their levels and textures report video memory; the 3D listener comes from
+  the `DSBCAPS_CTRL3D` primary buffer; `[direct3d] flip_waits_for_refresh`
+  locks primary flips to the display for a game with no frame limiter; the
+  translator takes RDPMC, FEMMS and 3DNow! PREFETCH; lstrcmp(i)A,
+  FindResourceA, GlobalHandle, accelerators and DirectPlay's lobby answer.
 - Presenter: `host_present_display_sync` (runtime/display_seam.h) reports, where
   the display itself drives the presenter (a browser's animation frame), the
   measured refresh period and how long the newest frame waited for the refresh
