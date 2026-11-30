@@ -253,6 +253,11 @@ def load(game_dir):
     if (not isinstance(desktop, str) or not re.fullmatch(r"[0-9]+x[0-9]+", desktop)
             or any(not 1 <= int(v) <= 16384 for v in desktop.split("x"))):
         raise ValueError('%s: [system] desktop must be WIDTHxHEIGHT, each between 1 and 16384' % source)
+    # [system] flip_hz: a primary Flip waits for the next tick at this rate, the
+    # way DDFLIP_WAIT waited for a monitor's vertical blank. 0 does not wait.
+    flip_hz = system.setdefault("flip_hz", 0)
+    if type(flip_hz) is not int or not 0 <= flip_hz <= 1000:
+        raise ValueError('%s: [system] flip_hz must be an integer between 0 and 1000' % source)
     memory = system.setdefault("memory_mb", 512)
     if type(memory) is not int or not 1 <= memory <= 1048576:
         raise ValueError('%s: [system] memory_mb must be an integer between 1 and 1048576' % source)

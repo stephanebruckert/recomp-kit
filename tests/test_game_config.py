@@ -134,6 +134,22 @@ class LoadTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "cd_tracks"):
                     game_config.load(game)
 
+    def test_flip_hz(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            stub = (ROOT / "games/stub/game.toml").read_text()
+            (game / "globals.toml").write_text("")
+            (game / "game.toml").write_text(stub)
+            self.assertIn("#define RECOMP_FLIP_HZ 0u", gen_game_config.render_header(game_config.load(game)))
+            with_system = stub.replace("[system]\n", "[system]\nflip_hz = 60\n") if "[system]\n" in stub \
+                else stub + "\n[system]\nflip_hz = 60\n"
+            (game / "game.toml").write_text(with_system)
+            self.assertIn("#define RECOMP_FLIP_HZ 60u", gen_game_config.render_header(game_config.load(game)))
+            for bad in ("-1", "true", "2000"):
+                (game / "game.toml").write_text(with_system.replace("flip_hz = 60", "flip_hz = " + bad))
+                with self.assertRaisesRegex(ValueError, "flip_hz"):
+                    game_config.load(game)
+
     def test_registry_defaults(self):
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp)
