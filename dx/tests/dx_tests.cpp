@@ -13327,6 +13327,68 @@ static void test_mci_cdaudio_without_tracks() {
     CHECK_EQ(call_shim(send, {2, 0x804, 2, p}), 0u);
 }
 
+// A complex mipmap texture: the levels hang behind the top one, halving, and
+// GetAttachedSurface(DDSCAPS_MIPMAP) walks them. A texture with no memory
+// flag reports video memory, as a hardware driver's did (Incoming checks).
+static void test_mipmap_chain() {
+    cpu_reset();
+    uint32_t create = tramp("DDRAW.dll", "DirectDrawCreate");
+    call_shim(create, {0, sc(0), 0});
+    uint32_t dd = rd32(sc(0));
+    call_method(dd, DD_SetCooperativeLevel, {0x1234, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN});
+    call_method(dd, DD_SetDisplayMode, {640, 480, 16});
+    const uint32_t caps = DDSCAPS_COMPLEX | DDSCAPS_TEXTURE | DDSCAPS_MIPMAP;
+    for (uint32_t count : {3u, 0u}) {
+        uint32_t desc = sc(0x200);
+        gm_zero(desc, DDSD_SIZE);
+        wr32(desc + DDSD_OFF_dwSize, DDSD_SIZE);
+        wr32(desc + DDSD_OFF_dwFlags, DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT |
+                                          (count ? DDSD_MIPMAPCOUNT : 0u));
+        wr32(desc + DDSD_OFF_ddsCaps, caps);
+        wr32(desc + DDSD_OFF_dwWidth, 64);
+        wr32(desc + DDSD_OFF_dwHeight, 32);
+        wr32(desc + DDSD_OFF_dwMipMapCount, count);
+        uint32_t pf = desc + DDSD_OFF_ddpfPixelFormat;
+        wr32(pf + DDPF_OFF_dwSize, DDPF_SIZE);
+        wr32(pf + DDPF_OFF_dwFlags, DDPF_RGB);
+        wr32(pf + DDPF_OFF_dwRGBBitCount, 16);
+        wr32(pf + DDPF_OFF_dwRBitMask, 0xf800);
+        wr32(pf + DDPF_OFF_dwGBitMask, 0x07e0);
+        wr32(pf + DDPF_OFF_dwBBitMask, 0x001f);
+        CHECK_EQ(call_method(dd, DD_CreateSurface, {desc, sc(0x10), 0}), DD_OK);
+        uint32_t top = rd32(sc(0x10));
+        CHECK(top != 0);
+        if (!top)
+            continue;
+        const uint32_t levels = count ? count : 7; // 64x32 down to 1x1
+        uint32_t sd = sc(0x300);
+        gm_zero(sd, DDSD_SIZE);
+        wr32(sd + DDSD_OFF_dwSize, DDSD_SIZE);
+        CHECK_EQ(call_method(top, S_GetSurfaceDesc, {sd}), DD_OK);
+        CHECK(rd32(sd + DDSD_OFF_dwFlags) & DDSD_MIPMAPCOUNT);
+        CHECK_EQ(rd32(sd + DDSD_OFF_dwMipMapCount), levels);
+        CHECK(rd32(sd + DDSD_OFF_ddsCaps) & DDSCAPS_VIDEOMEMORY);
+        uint32_t want = sc(0x40);
+        wr32(want, DDSCAPS_MIPMAP);
+        uint32_t level = top, w = 64, h = 32;
+        for (uint32_t i = 1; i < levels; ++i) {
+            CHECK_EQ(call_method(level, S_GetAttachedSurface, {want, sc(0x44)}), DD_OK);
+            level = rd32(sc(0x44));
+            w = w > 1 ? w / 2 : 1;
+            h = h > 1 ? h / 2 : 1;
+            gm_zero(sd, DDSD_SIZE);
+            wr32(sd + DDSD_OFF_dwSize, DDSD_SIZE);
+            CHECK_EQ(call_method(level, S_GetSurfaceDesc, {sd}), DD_OK);
+            CHECK_EQ(rd32(sd + DDSD_OFF_dwWidth), w);
+            CHECK_EQ(rd32(sd + DDSD_OFF_dwHeight), h);
+            CHECK_EQ(rd32(sd + DDSD_OFF_dwMipMapCount), levels - i);
+            call_method(level, S_Release, {});
+        }
+        CHECK_EQ(call_method(level, S_GetAttachedSurface, {want, sc(0x44)}), DDERR_NOTFOUND);
+        CHECK_EQ(call_method(top, S_Release, {}), 0u);
+    }
+}
+
 // Optional audio probe uses the same decoder as file-backed CD music. A
 // generated Ogg tone works in CI; private tracks can be checked locally.
 static void test_audio_asset(const char *path) {
@@ -13510,6 +13572,7 @@ int main() {
         {"unsigned 8-bit media audio", test_media_u8_wav},
         {"MCI digital video device", test_mci_device},
         {"MCI cdaudio without tracks", test_mci_cdaudio_without_tracks},
+        {"complex mipmap chain", test_mipmap_chain},
         {"Miles double buffering", test_mss32_double_buffer},
         {"render target write-only", test_render_target_write_only},
         {"D3DVT_VERTEX lighting", test_d3d_vertex_lighting},
