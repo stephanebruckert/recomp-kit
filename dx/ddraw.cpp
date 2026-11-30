@@ -3074,6 +3074,28 @@ DX_STUB(Surface_EnumOverlayZOrders, DDERR_NOTAOVERLAYSURFACE)
 
 // Rotate the flip chain and present the resulting primary surface. Surface identities
 // and recorded revisions must follow the exchanged storage, not just the COM pointers.
+// [direct3d] flip_waits_for_refresh: the flip happens at the next refresh and
+// the game waits for it there, as on a vsync-locked card. The wait is a
+// scheduler sleep (see dxgi.cpp's Present). A presenter with no display (the
+// headless smoke run) keeps a 60 Hz clock of its own, so a game with no frame
+// limiter runs there at the speed it was written for too.
+//
+// A millisecond sleep can wake a little before the refresh it waited for, and
+// the next flip would then find that same refresh ahead of it: two frames in
+// one period. So each wait aims at least most of a period past the last one.
+void wait_for_refresh() {
+    static uint64_t last_target = 0;
+    constexpr uint64_t period = 1000000000ull / 60;
+    const uint64_t now = os_monotonic_ns();
+    const double host = host_present_refresh_delay(1);
+    uint64_t target = host > 0 ? now + uint64_t(host * 1e9) : now + period - now % period;
+    if (last_target && target < last_target + period * 3 / 4)
+        target = last_target + period;
+    last_target = target;
+    if (target > now)
+        guest_sleep_ms(uint32_t((target - now + 999999) / 1000000));
+}
+
 void Surface_Flip(X86 *c) {
     ComObj *s = this_surface(c);
     ComObj *target = surface_arg(c, 1);
@@ -3135,6 +3157,8 @@ void Surface_Flip(X86 *c) {
     // a frame in half.
     if (s->is_primary)
         seal_frame("primary flip");
+    if (RECOMP_FLIP_WAITS_FOR_REFRESH && s->is_primary && !(arg(c, 2) & DDFLIP_NOVSYNC))
+        wait_for_refresh();
     com_ret(c, DD_OK);
 }
 
