@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- GDI: RLE8 and RLE4 bitmaps decode (resources and files); `LoadBitmapA` and
+  `LoadImageA` (bitmaps by name or from a .bmp file, icons, cursors);
+  `InitCommonControls(Ex)`; a top-level window created without a menu gets its
+  class's (`LoadMenuA` takes names too); a child window no longer takes the
+  keyboard or activation by being created; `mciSendStringA` answers with no
+  device.
 - Web streaming: `[web] on_demand` names folders of the install the background
   download skips (`on-demand.txt` beside the manifest); the game still reads
   them, fetched as it opens them and kept. Adi 4's subject discs: 4.4 GB

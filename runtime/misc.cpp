@@ -1413,6 +1413,10 @@ void m_joy_unplugged(X86 *c) {
     set_eax(c, 167); // JOYERR_UNPLUGGED
 }
 
+void m_mci_no_device(X86 *c) {
+    set_eax(c, 275); // MCIERR_INVALID_DEVICE_NAME
+}
+
 void m_WinExec(X86 *c) {
     set_eax(c, 2); // ERROR_FILE_NOT_FOUND
 }
@@ -2456,6 +2460,9 @@ const ImportShim g_misc_shims[] = {
     {"WINMM.dll", "joyGetPosEx", 2, m_joy_unplugged},
     {"WINMM.dll", "joyGetPos", 2, m_joy_unplugged},
     {"WINMM.dll", "mciGetDeviceIDA", 1, nullptr},
+    // No MCI devices yet: a command string is answered with no device, so a
+    // game that plays its MIDI music through MCI goes on silently.
+    {"WINMM.dll", "mciSendStringA", 4, m_mci_no_device},
     {"KERNEL32.dll", "WinExec", 2, m_WinExec},
     {"KERNEL32.dll", "GetExitCodeProcess", 2, m_GetExitCodeProcess},
     // Coktel's LoadServ.dll (Adi 4): the Internet classroom's client, here with
