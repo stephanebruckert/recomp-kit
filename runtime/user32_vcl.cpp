@@ -1818,6 +1818,15 @@ void register_clipboard(X86 *c) {
 void register_message(X86 *c) {
     set_eax(c, register_name(window_messages, arg(c, 0)));
 }
+void register_message_a(X86 *c) {
+    std::string name = arg(c, 0) ? gm_str(arg(c, 0)) : std::string();
+    uint32_t w = heap_alloc(uint32_t(name.size() + 1) * 2, true);
+    if (w)
+        gm_put_wstr(w, name, uint32_t(name.size() + 1));
+    set_eax(c, w ? register_name(window_messages, w) : 0);
+    if (w)
+        heap_free(w);
+}
 void open_clipboard(X86 *c) {
     bool ok = !clipboard_open;
     if (ok)
@@ -2222,6 +2231,7 @@ const ImportShim shims[] = {
     U("SetClipboardData", 2, set_clipboard),
     U("RegisterClipboardFormatW", 1, register_clipboard),
     U("RegisterWindowMessageW", 1, register_message),
+    U("RegisterWindowMessageA", 1, register_message_a),
     U("SetWindowsHookExW", 4, set_hook),
     U("UnhookWindowsHookEx", 1, unhook),
     U("CallNextHookEx", 4, zero),

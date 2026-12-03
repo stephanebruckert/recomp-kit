@@ -545,6 +545,17 @@ void enum_settings_a(X86 *c) {
 }
 // CharToOemA/OemToCharA(src, dst): the kit keeps one code page for both, so
 // the text is copied as it is (src and dst may be the same buffer).
+// CharUpperA(text or one character in the low word): upper-cases in place.
+void char_upper_a(X86 *c) {
+    uint32_t p = arg(c, 0);
+    if (p < 0x10000) {
+        set_eax(c, uint32_t(toupper(int(p & 0xff))));
+        return;
+    }
+    for (uint32_t i = 0; gm_valid(p + i, 1) && g_mem[p + i]; ++i)
+        g_mem[p + i] = uint8_t(toupper(g_mem[p + i]));
+    set_eax(c, p);
+}
 void char_oem_copy(X86 *c) {
     uint32_t src = arg(c, 0), dst = arg(c, 1);
     if (!src || !dst) {
@@ -634,6 +645,7 @@ const ImportShim shims[] = {
     W("EnumDisplaySettingsA", 3, enum_settings_a),
     W("ChangeDisplaySettingsA", 2, change_settings_a),
     W("CharToOemA", 2, char_oem_copy),
+    W("CharUpperA", 1, char_upper_a),
     W("OemToCharA", 2, char_oem_copy),
     W("EnumDisplayDevicesW", 4, enum_devices),
     W("GetMonitorInfoW", 2, monitor_info),

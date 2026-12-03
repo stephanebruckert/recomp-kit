@@ -1199,6 +1199,18 @@ void k_GetFileTime(X86 *c) {
     set_eax(c, 1);
 }
 
+// lstrcpynA(dst, src, n): at most n-1 bytes and a terminator; returns dst.
+void k_lstrcpynA(X86 *c) {
+    uint32_t dst = arg(c, 0), src = arg(c, 1), n = arg(c, 2);
+    if (!dst || !src || !n) {
+        set_eax(c, n ? 0 : dst);
+        return;
+    }
+    std::string s = gm_str(src, n);
+    gm_put_str(dst, s.c_str(), n);
+    set_eax(c, dst);
+}
+
 // LockFile/UnlockFile: one process owns the files, so every byte range locks.
 void k_LockFile(X86 *c) {
     set_eax(c, handle_get(arg(c, 0), H_FILE) ? 1 : 0);
@@ -6141,6 +6153,7 @@ const ImportShim g_kernel32_shims[] = {
     {"KERNEL32.dll", "CloseHandle", 1, k_CloseHandle},
     {"KERNEL32.dll", "OpenFile", 3, k_OpenFile},
     {"KERNEL32.dll", "LockFile", 5, k_LockFile},
+    {"KERNEL32.dll", "lstrcpynA", 3, k_lstrcpynA},
     {"KERNEL32.dll", "GetFileTime", 4, k_GetFileTime},
     {"KERNEL32.dll", "UnlockFile", 5, k_LockFile},
     {"KERNEL32.dll", "_lopen", 2, k__lopen},

@@ -4511,6 +4511,10 @@ class Translator(object):
             return L
 
         if m == "POP":
+            if ops and ops[0].kind == "sreg":
+                # POP DS/ES/FS/GS: a 32-bit pop whose selector means nothing in
+                # the flat model (hand-written blitters save ES around a REP).
+                return ["c->r[4] += 4;"]
             size = operand_size(ops, hint=32)
             if size == 16:
                 L.append("uint32_t v_ = rd16(c->r[4]); c->r[4] += 2;")
