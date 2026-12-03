@@ -534,6 +534,8 @@ const ImportShim shims[] = {
     W("SendMessageTimeoutW", 7, send_timeout),
     W("GetClassLongW", 2, get_class_long),
     W("SetClassLongW", 3, set_class_long),
+    W("GetClassLongA", 2, get_class_long),
+    W("SetClassLongA", 3, set_class_long),
     W("GetWindowTextW", 3, get_text),
     W("SetWindowTextW", 2, set_text),
     W("GetClassNameW", 3, class_name),

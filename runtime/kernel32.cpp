@@ -1113,6 +1113,23 @@ void k__lclose(X86 *c) {
     set_eax(c, ok ? 0 : 0xffffffffu);
 }
 
+// GetFileTime(file, created, accessed, written): the host file's times; any
+// of the three pointers may be null.
+void k_GetFileTime(X86 *c) {
+    HObj *o = handle_get(arg(c, 0), H_FILE);
+    OsStat st{};
+    if (!o || os_fd_stat(o->fd, &st) != 0) {
+        set_last_error(ERROR_INVALID_HANDLE_);
+        set_eax(c, 0);
+        return;
+    }
+    const int64_t times[3] = {st.ctime, st.atime, st.mtime};
+    for (int i = 0; i < 3; i++)
+        if (arg(c, 1 + i) && gm_valid(arg(c, 1 + i), 8))
+            put_filetime(arg(c, 1 + i), times[i]);
+    set_eax(c, 1);
+}
+
 // LockFile/UnlockFile: one process owns the files, so every byte range locks.
 void k_LockFile(X86 *c) {
     set_eax(c, handle_get(arg(c, 0), H_FILE) ? 1 : 0);
@@ -6016,6 +6033,7 @@ const ImportShim g_kernel32_shims[] = {
     {"KERNEL32.dll", "CloseHandle", 1, k_CloseHandle},
     {"KERNEL32.dll", "OpenFile", 3, k_OpenFile},
     {"KERNEL32.dll", "LockFile", 5, k_LockFile},
+    {"KERNEL32.dll", "GetFileTime", 4, k_GetFileTime},
     {"KERNEL32.dll", "UnlockFile", 5, k_LockFile},
     {"KERNEL32.dll", "_lopen", 2, k__lopen},
     {"KERNEL32.dll", "_lcreat", 2, k__lcreat},
