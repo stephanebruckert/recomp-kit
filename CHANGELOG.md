@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- FFmpeg decodes MPEG-1/2 video and MP2 in MPEG program streams, so DirectX
+  Media films in .mpg play (Mission Nutrition's logos and intro).
 - The translator pops segment registers (`POP ES` and the like: 4 bytes,
   nothing loaded). SHLWAPI's `SHGetValueA`/`SHSetValueA` and path helpers
   (`PathFileExistsA`, `PathRemoveArgsA`, `PathRemoveFileSpecA`,
