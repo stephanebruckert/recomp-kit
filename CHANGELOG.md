@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `[setup] discs`: a game on several discs keeps each disc's contents in a
+  folder inside the install. A path on a `cd_drives` letter reads the disc in
+  the drive first, then the install, and a file only other discs hold puts one
+  of them in the drive (the one sharing the most names with the disc already
+  in, for a course split over two discs).
 - Windows 3.1-era GDI games (Adi 4): the translator handles the 16-bit
   `PUSHA`/`POPA` (66 60, 66 61); `_lopen`, `_lcreat`, `_lread`, `_lwrite`,
   `_llseek` and `_lclose` hand out HFILEs that fit a 16-bit variable;
