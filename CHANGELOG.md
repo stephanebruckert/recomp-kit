@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Web streaming: `[web] on_demand` names folders of the install the background
+  download skips (`on-demand.txt` beside the manifest); the game still reads
+  them, fetched as it opens them and kept. Adi 4's subject discs: 4.4 GB
+  fetched disc by disc instead of before play.
 - `[setup] discs`: a game on several discs keeps each disc's contents in a
   folder inside the install. A path on a `cd_drives` letter reads the disc in
   the drive first, then the install, and a file only other discs hold puts one
