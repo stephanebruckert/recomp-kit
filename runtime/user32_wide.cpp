@@ -473,6 +473,23 @@ void enum_settings_w(X86 *c) {
 void enum_settings_a(X86 *c) {
     enum_settings(c, false);
 }
+// CharToOemA/OemToCharA(src, dst): the kit keeps one code page for both, so
+// the text is copied as it is (src and dst may be the same buffer).
+void char_oem_copy(X86 *c) {
+    uint32_t src = arg(c, 0), dst = arg(c, 1);
+    if (!src || !dst) {
+        set_eax(c, 0);
+        return;
+    }
+    std::string text = gm_str(src);
+    gm_put_str(dst, text.c_str(), uint32_t(text.size()) + 1);
+    set_eax(c, 1);
+}
+// ChangeDisplaySettingsA(mode, flags): the host window takes whatever mode a
+// game asks for, so every change succeeds (DISP_CHANGE_SUCCESSFUL).
+void change_settings_a(X86 *c) {
+    set_eax(c, 0);
+}
 void enum_devices(X86 *c) {
     uint32_t p = arg(c, 2);
     if (arg(c, 1) || !p || !gm_valid(p, 840) || rd32(p) < 840) {
@@ -541,6 +558,9 @@ const ImportShim shims[] = {
     W("SystemParametersInfoW", 4, spi_w),
     W("EnumDisplaySettingsW", 3, enum_settings_w),
     W("EnumDisplaySettingsA", 3, enum_settings_a),
+    W("ChangeDisplaySettingsA", 2, change_settings_a),
+    W("CharToOemA", 2, char_oem_copy),
+    W("OemToCharA", 2, char_oem_copy),
     W("EnumDisplayDevicesW", 4, enum_devices),
     W("GetMonitorInfoW", 2, monitor_info),
     W("IsDialogMessageW", 2, dialog_message),

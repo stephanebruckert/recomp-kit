@@ -710,6 +710,9 @@ void k_GlobalReAlloc(X86 *c) {
 void k_GlobalFree(X86 *c) {
     set_eax(c, heap_free(arg(c, 0)) ? 0 : arg(c, 0));
 }
+void k_GlobalSize(X86 *c) {
+    set_eax(c, heap_size(arg(c, 0)));
+}
 void k_GlobalLock(X86 *c) {
     set_eax(c, arg(c, 0));
 }
@@ -1038,6 +1041,81 @@ void k_OpenFile(X86 *c) {
         return;
     }
     set_eax(c, h);
+}
+
+// The 16-bit file calls Win32 kept (_lopen, _lcreat, _lread, _lwrite,
+// _llseek, _lclose): each runs the Win32 call it stands for on a scratch frame
+// below the guest stack, as OpenFile does. Code ported from Windows 3.1 keeps
+// an HFILE in a 16-bit variable (Adi 4 sign-extends it from a word), so these
+// hand out small numbers, 0x100 up, that stand for the Win32 handles; a number
+// that is not one of them is taken as a Win32 handle.
+static std::map<uint32_t, uint32_t> &hfiles() {
+    static std::map<uint32_t, uint32_t> m; // HFILE -> Win32 handle
+    return m;
+}
+static uint32_t hfile_from(uint32_t handle) {
+    if (handle == INVALID_HANDLE_VALUE_)
+        return 0xffffffffu; // HFILE_ERROR
+    auto &m = hfiles();
+    for (uint32_t h = 0x100; h < 0x7fff; ++h)
+        if (!m.count(h)) {
+            m[h] = handle;
+            return h;
+        }
+    return handle;
+}
+static uint32_t hfile_handle(uint32_t hfile) {
+    auto it = hfiles().find(hfile);
+    return it == hfiles().end() ? hfile : it->second;
+}
+static uint32_t file_call(X86 *c, void (*fn)(X86 *), std::initializer_list<uint32_t> args) {
+    X86 t = *c;
+    t.r[R_ESP] = c->r[R_ESP] - 64;
+    uint32_t at = t.r[R_ESP] + 4;
+    for (uint32_t a : args) {
+        wr32(at, a);
+        at += 4;
+    }
+    fn(&t);
+    return t.r[R_EAX];
+}
+void k__lopen(X86 *c) {
+    uint32_t mode = arg(c, 1) & 3;
+    uint32_t access = mode == 1 ? 0x40000000u : mode == 2 ? 0xc0000000u : 0x80000000u;
+    set_eax(c, hfile_from(file_call(c, k_CreateFileA,
+                                    {arg(c, 0), access, 3, 0, 3 /* OPEN_EXISTING */, 0x80, 0})));
+}
+void k__lcreat(X86 *c) {
+    set_eax(c, hfile_from(file_call(c, k_CreateFileA,
+                                    {arg(c, 0), 0xc0000000u, 3, 0, 2 /* CREATE_ALWAYS */,
+                                     arg(c, 1) ? arg(c, 1) : 0x80, 0})));
+}
+static void l_read_write(X86 *c, void (*fn)(X86 *)) {
+    uint32_t done = heap_alloc(4, true);
+    uint32_t ok = file_call(c, fn, {hfile_handle(arg(c, 0)), arg(c, 1), arg(c, 2), done, 0});
+    uint32_t n = done ? rd32(done) : 0;
+    if (done)
+        heap_free(done);
+    set_eax(c, ok ? n : 0xffffffffu);
+}
+void k__lread(X86 *c) {
+    l_read_write(c, k_ReadFile);
+}
+void k__lwrite(X86 *c) {
+    l_read_write(c, k_WriteFile);
+}
+void k__llseek(X86 *c) {
+    set_eax(c, file_call(c, k_SetFilePointer, {hfile_handle(arg(c, 0)), arg(c, 1), 0, arg(c, 2)}));
+}
+void k__lclose(X86 *c) {
+    uint32_t hfile = arg(c, 0), ok = file_call(c, k_CloseHandle, {hfile_handle(hfile)});
+    hfiles().erase(hfile);
+    set_eax(c, ok ? 0 : 0xffffffffu);
+}
+
+// LockFile/UnlockFile: one process owns the files, so every byte range locks.
+void k_LockFile(X86 *c) {
+    set_eax(c, handle_get(arg(c, 0), H_FILE) ? 1 : 0);
 }
 
 void k_FlushFileBuffers(X86 *c) {
@@ -5919,6 +5997,7 @@ const ImportShim g_kernel32_shims[] = {
     {"KERNEL32.dll", "GlobalAlloc", 2, k_GlobalAlloc},
     {"KERNEL32.dll", "GlobalReAlloc", 3, k_GlobalReAlloc},
     {"KERNEL32.dll", "GlobalFree", 1, k_GlobalFree},
+    {"KERNEL32.dll", "GlobalSize", 1, k_GlobalSize},
     {"KERNEL32.dll", "GlobalLock", 1, k_GlobalLock},
     {"KERNEL32.dll", "GlobalUnlock", 1, k_GlobalUnlock},
     {"KERNEL32.dll", "LocalAlloc", 2, k_LocalAlloc},
@@ -5936,6 +6015,14 @@ const ImportShim g_kernel32_shims[] = {
     {"KERNEL32.dll", "GetFileSize", 2, k_GetFileSize},
     {"KERNEL32.dll", "CloseHandle", 1, k_CloseHandle},
     {"KERNEL32.dll", "OpenFile", 3, k_OpenFile},
+    {"KERNEL32.dll", "LockFile", 5, k_LockFile},
+    {"KERNEL32.dll", "UnlockFile", 5, k_LockFile},
+    {"KERNEL32.dll", "_lopen", 2, k__lopen},
+    {"KERNEL32.dll", "_lcreat", 2, k__lcreat},
+    {"KERNEL32.dll", "_lread", 3, k__lread},
+    {"KERNEL32.dll", "_lwrite", 3, k__lwrite},
+    {"KERNEL32.dll", "_llseek", 3, k__llseek},
+    {"KERNEL32.dll", "_lclose", 1, k__lclose},
     {"KERNEL32.dll", "FlushFileBuffers", 1, k_FlushFileBuffers},
     {"KERNEL32.dll", "SetEndOfFile", 1, k_SetEndOfFile},
     {"KERNEL32.dll", "GetFileType", 1, k_GetFileType},

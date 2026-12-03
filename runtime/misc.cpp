@@ -2458,6 +2458,20 @@ const ImportShim g_misc_shims[] = {
     {"WINMM.dll", "mciGetDeviceIDA", 1, nullptr},
     {"KERNEL32.dll", "WinExec", 2, m_WinExec},
     {"KERNEL32.dll", "GetExitCodeProcess", 2, m_GetExitCodeProcess},
+    // Coktel's LoadServ.dll (Adi 4): the Internet classroom's client, here with
+    // no network. Init reports failure and DLL_NEW makes no client, so the
+    // game keeps its Internet screens closed. Init/DLL_NEW/DLL_DELETE are
+    // cdecl; the CWinetCltTcp methods are thiscall.
+    {"LoadServ.dll", "InitWinet", ARGC_CDECL, nullptr},
+    {"LoadServ.dll", "InitSystem421", ARGC_CDECL, nullptr},
+    {"LoadServ.dll", "ReleaseWinet", 0, nullptr},
+    {"LoadServ.dll", "ReleaseSystem421", 0, nullptr},
+    {"LoadServ.dll", "?DLL_NEW@CWinetCltTcp@@SAPAV1@HPBDPAXH@Z", ARGC_CDECL, nullptr},
+    {"LoadServ.dll", "?DLL_DELETE@CWinetCltTcp@@SAXPAV1@@Z", ARGC_CDECL, nullptr},
+    {"LoadServ.dll", "?Send@CWinetCltTcp@@QAEJPAUSProtocolClient@@@Z", 1, nullptr},
+    {"LoadServ.dll", "?Close@CWinetCltTcp@@QAEJXZ", 0, nullptr},
+    {"LoadServ.dll", "?Connection@CWinetCltTcp@@QAEJPBDGJJ@Z", 4, nullptr},
+    {"LoadServ.dll", "?Run@CWinetCltTcp@@QAEJXZ", 0, nullptr},
     // Wave in and out: the audio task owns the behaviour; these keep the
     // stack balanced until it lands.
     {"WINMM.dll", "waveOutGetNumDevs", 0, nullptr},

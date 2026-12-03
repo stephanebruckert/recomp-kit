@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Windows 3.1-era GDI games (Adi 4): the translator handles the 16-bit
+  `PUSHA`/`POPA` (66 60, 66 61); `_lopen`, `_lcreat`, `_lread`, `_lwrite`,
+  `_llseek` and `_lclose` hand out HFILEs that fit a 16-bit variable;
+  `GetPrivateProfileStringA`, `WritePrivateProfileStringA`,
+  `GetPrivateProfileIntA`, `GlobalAddAtomA`, `GlobalFindAtomA`, `GlobalSize`,
+  `LockFile`/`UnlockFile`, `ChangeDisplaySettingsA`, `CharToOemA`/`OemToCharA`,
+  `SetBitmapBits` and Video for Windows' `DrawDib` (over `StretchDIBits`).
+- waveOut: `CALLBACK_FUNCTION` (WOM_OPEN, WOM_DONE, WOM_CLOSE, delivered on the
+  guest thread at the next waveOut call or frame pump), a looping header
+  (`WHDR_BEGINLOOP|WHDR_ENDLOOP`, more than one loop) played as a ring copied
+  again from guest memory at every pump, `waveOutGetVolume` and
+  `waveOutGetDevCapsA`. The smoke host counts ring writes towards its loudest
+  sample.
+- Coktel's `LoadServ.dll` (Adi 4's Internet classroom) answers with no network.
+
 - Presenter: `host_present_display_sync` (runtime/display_seam.h) reports, where
   the display itself drives the presenter (a browser's animation frame), the
   measured refresh period and how long the newest frame waited for the refresh
