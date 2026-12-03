@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `[children]`: a program a game starts with `WinExec` that is a game of its
+  own here (Adi 4's mini-games). In the browser the player opens it over the
+  game in a frame on the same launcher, and the game's `GetModuleHandleA` of
+  the program answers until it quits; other hosts start nothing, as before.
 - GDI: RLE8 and RLE4 bitmaps decode (resources and files); `LoadBitmapA` and
   `LoadImageA` (bitmaps by name or from a .bmp file, icons, cursors);
   `InitCommonControls(Ex)`; a top-level window created without a menu gets its

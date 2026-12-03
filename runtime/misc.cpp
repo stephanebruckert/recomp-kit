@@ -26,6 +26,48 @@
 // ---------------------------------------------------------------------------
 // Clock
 // ---------------------------------------------------------------------------
+std::string normalised_relative(const std::string &guest_path);
+// [children] (game.toml): pairs of a program path, lower case and '/'
+// separated as normalised_relative gives it, and the id of the game it is.
+static const char *const k_children[] = RECOMP_CHILDREN;
+static std::string lower_ascii(std::string s) {
+    for (char &ch : s)
+        ch = (char)tolower((unsigned char)ch);
+    return s;
+}
+static const char *child_for_program(const std::string &program) {
+    const std::string rel = lower_ascii(normalised_relative(program));
+    for (size_t i = 0; k_children[i] && k_children[i + 1]; i += 2)
+        if (rel == k_children[i])
+            return k_children[i + 1];
+    return nullptr;
+}
+extern "C" __attribute__((weak)) int host_launch_child(const char *, const char *) {
+    return 0;
+}
+extern "C" __attribute__((weak)) int host_child_running(const char *) {
+    return 0;
+}
+// GetModuleHandle of a running child's program (its file name, with or
+// without .EXE): a handle of its own, so a game that waits for the program it
+// started to unload sees it there until the host says it has quit.
+uint32_t child_module_handle(const std::string &module_name) {
+    std::string want = lower_ascii(module_name);
+    size_t slash = want.find_last_of("\\/");
+    if (slash != std::string::npos)
+        want = want.substr(slash + 1);
+    if (want.find('.') == std::string::npos)
+        want += ".exe";
+    for (size_t i = 0; k_children[i] && k_children[i + 1]; i += 2) {
+        std::string path = k_children[i];
+        std::string base = path.substr(path.find_last_of('/') + 1);
+        if (base == want && host_child_running(k_children[i + 1]))
+            return 0x7e000000u + uint32_t(i / 2) * 0x10000u;
+    }
+    return 0;
+}
+
+
 namespace {
 // Atomic: set by the first read, and a guest thread running free reads it as well
 // (host_millis_quiet).
@@ -1417,7 +1459,33 @@ void m_mci_no_device(X86 *c) {
     set_eax(c, 275); // MCIERR_INVALID_DEVICE_NAME
 }
 
+// WinExec(command line, show): a [children] program is started by the host
+// beside the game; anything else is not found, as before.
 void m_WinExec(X86 *c) {
+    std::string line = gm_str(arg(c, 0)), program, args;
+    size_t at = 0;
+    while (at < line.size() && line[at] == ' ')
+        ++at;
+    if (at < line.size() && line[at] == '"') {
+        size_t end = line.find('"', at + 1);
+        program = line.substr(at + 1, end == std::string::npos ? std::string::npos : end - at - 1);
+        at = end == std::string::npos ? line.size() : end + 1;
+    } else {
+        size_t end = line.find(' ', at);
+        program = line.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? line.size() : end;
+    }
+    while (at < line.size() && line[at] == ' ')
+        ++at;
+    args = line.substr(at);
+    const char *child = program.empty() ? nullptr : child_for_program(program);
+    if (child && host_launch_child(child, args.c_str())) {
+        LOGW("WinExec(%s): started %s", line.c_str(), child);
+        set_eax(c, 33); // above 31: started
+        return;
+    }
+    if (child)
+        LOGW("WinExec(%s): %s is a game of its own, but this host cannot start it", line.c_str(), child);
     set_eax(c, 2); // ERROR_FILE_NOT_FOUND
 }
 

@@ -388,6 +388,15 @@ def load(game_dir):
         raise ValueError("%s: [setup] discs must be a list of folders inside the install" % source)
     if discs and not cd_drives:
         raise ValueError("%s: [setup] discs needs a cd_drives letter to put them in" % source)
+    # Programs the game starts (WinExec) that are games of their own here: the
+    # path as the game names it, inside the install, mapped to that game's id.
+    # The host runs the child beside the game (the browser in an overlay) and
+    # the game sees it running until it quits (runtime/misc.cpp).
+    children = cfg.setdefault("children", {})
+    if (not isinstance(children, dict)
+            or not all(isinstance(k, str) and k and isinstance(v, str) and re.fullmatch(r"[a-z0-9-]+", v)
+                       for k, v in children.items())):
+        raise ValueError("%s: [children] maps program paths to game ids" % source)
     globals_path = game_dir / translate.get("globals", "globals.toml")
     with globals_path.open("rb") as fh:
         cfg["globals"] = tomllib.load(fh).get("globals", {})

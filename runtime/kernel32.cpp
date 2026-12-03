@@ -1386,6 +1386,10 @@ void k_GetModuleHandleA(X86 *c) {
         set_eax(c, IMAGE_BASE);
         return;
     }
+    if (uint32_t child = child_module_handle(gm_str(p))) {
+        set_eax(c, child);
+        return;
+    }
     get_module_handle_named(c, gm_str(p));
 }
 

@@ -414,6 +414,13 @@ void host_post_client_mouse_message(uint32_t hwnd, uint32_t msg, uint32_t mk, in
 // A host-supplied character is queued with the key and is not translated a
 // second time by the guest's TranslateMessage call.
 void host_post_key_message(uint32_t msg, uint32_t wparam, uint32_t lparam, uint32_t character = 0);
+// [children]: a program the game starts that is a game of its own here. The
+// host starts it beside the game (non-zero when it did) and says whether it
+// is still running; the defaults start nothing. child_module_handle answers
+// GetModuleHandle for a running child's program, 0 for anything else.
+extern "C" int host_launch_child(const char *id, const char *args);
+extern "C" int host_child_running(const char *id);
+uint32_t child_module_handle(const std::string &module_name);
 uint32_t host_main_window(); // first created top-level HWND, or 0
 // Visible top-level form to close, following visible owners past modal dialogs.
 uint32_t host_close_target();

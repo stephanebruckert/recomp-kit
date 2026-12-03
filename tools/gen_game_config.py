@@ -107,6 +107,9 @@ def render_header(cfg):
     lines.append("#define RECOMP_GUEST_ARGS_DEFAULT %s" % c_string(cfg["setup"]["guest_args"]))
     lines.append("#define RECOMP_CD_DRIVES %s" % c_string("".join(d.upper() for d in cfg["setup"]["cd_drives"])))
     lines.append("#define RECOMP_CD_DISCS %s" % c_string_list(d.replace("\\", "/") for d in cfg["setup"]["discs"]))
+    lines.append("#define RECOMP_CHILDREN %s" % c_string_list(
+        v for k, child in sorted(cfg.get("children", {}).items())
+        for v in (k.replace("\\", "/").lower(), child)))
     lines.append("#define RECOMP_BUNDLE_EXCLUDE %s" % c_string_list(cfg["bundle"]["exclude"]))
     for key, value in sorted(cfg.get("hooks", {}).items()):
         macro = "RECOMP_HOOK_" + key.upper()
