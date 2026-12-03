@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- The system BUTTON, EDIT and COMBOBOX classes (`user32_controls.cpp`): push
+  buttons (owner-drawn ones through `WM_DRAWITEM`), check boxes, radio buttons
+  and group boxes; a one-line edit field (typing, selection, caret, `EM_*`);
+  drop-down and list-only combo boxes with their list in a popup. A program
+  that subclasses them (the VCL's `TButton`, `TBitBtn`, `TEdit`,
+  `TComboBox`) now gets working controls instead of empty holes.
+- Windows' focus and activation messages: `ShowWindow` activates the window it
+  shows (and hiding the active one hands activation to its owner or the
+  frontmost window), `SetActiveWindow`/`SetForegroundWindow` send
+  `WM_ACTIVATE`, `SetFocus` sends `WM_KILLFOCUS`/`WM_SETFOCUS`, and
+  `DefWindowProc`'s `WM_ACTIVATE` gives the window the keyboard. A VCL
+  program learns its active form from these.
+- `BeginPaint` sends `WM_ERASEBKGND` when the region asks for it (a window
+  shown, `InvalidateRect(.., TRUE)`, `RedrawWindow(RDW_ERASE)`), and
+  `DefWindowProc` fills the class background brush there.
+- ANSI programs' text is Windows-1252: the A window, menu and text functions
+  convert it to and from the runtime's UTF-8 (accented letters were '?'), and
+  the built-in font draws Latin-1 letters as their base letter with the accent.
+  `TextOutA`/`ExtTextOutA` draw (they were accepted and dropped).
+- A pointer position over a VCL program is a screen point: its first window is
+  the hidden 0x0 TApplication one, whose centred position was added to it.
+- ANSI Delphi (Delphi 2/3) programs: `LoadStringA`, `CallWindowProcA`,
+  `DefFrameProcA`, `DefMDIChildProcA`, `GetClassInfoA`, `GetWindowTextA`,
+  `DrawTextA`, `CharLowerA`, `GetKeyNameTextA`, `Get/Set/RemovePropA`,
+  `GetMenuStringA`, `InsertMenuA`, `InsertMenuItemA`, `SetWindowsHookExA`,
+  `PtInRect`, `OffsetRect`, `InflateRect`, `IsRectEmpty`, `EqualRect`,
+  `GetWindowRgn`, `WinHelpA`, `WaitForInputIdle`, `CreateFontIndirectA`,
+  `EnumFontsA`, `AddFontResourceA`/`RemoveFontResourceA`, `FindResourceA`,
+  `GlobalHandle`, `SysStringLen`, `VariantChangeTypeEx`,
+  `ImageList_AddMasked`, and `sndPlaySoundA`/`PlaySoundA` playing a .wav file.
 - The translator pops segment registers (`POP ES` and the like: 4 bytes,
   nothing loaded). SHLWAPI's `SHGetValueA`/`SHSetValueA` and path helpers
   (`PathFileExistsA`, `PathRemoveArgsA`, `PathRemoveFileSpecA`,

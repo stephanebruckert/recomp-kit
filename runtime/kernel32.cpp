@@ -785,6 +785,10 @@ void k_GlobalSize(X86 *c) {
 void k_GlobalLock(X86 *c) {
     set_eax(c, arg(c, 0));
 }
+// GlobalHandle: a global block's handle is its address (GlobalLock above).
+void k_GlobalHandle(X86 *c) {
+    set_eax(c, arg(c, 0));
+}
 void k_GlobalUnlock(X86 *c) {
     set_eax(c, 0);
 }
@@ -6136,6 +6140,7 @@ const ImportShim g_kernel32_shims[] = {
     {"KERNEL32.dll", "GlobalFree", 1, k_GlobalFree},
     {"KERNEL32.dll", "GlobalSize", 1, k_GlobalSize},
     {"KERNEL32.dll", "GlobalLock", 1, k_GlobalLock},
+    {"KERNEL32.dll", "GlobalHandle", 1, k_GlobalHandle},
     {"KERNEL32.dll", "GlobalUnlock", 1, k_GlobalUnlock},
     {"KERNEL32.dll", "LocalAlloc", 2, k_LocalAlloc},
     {"KERNEL32.dll", "LocalFree", 1, k_LocalFree},
