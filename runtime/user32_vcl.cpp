@@ -551,6 +551,36 @@ void release_capture(X86 *c) {
     capture = 0;
     set_eax(c, 1);
 }
+// ChildWindowFromPoint(parent, x, y): the direct child under a point in the
+// parent's client area, hidden and disabled ones included; the parent when
+// none is, and nothing outside it.
+void child_at_point(X86 *c) {
+    uint32_t parent = arg(c, 0);
+    Window *pw = find_window(parent);
+    int32_t x = int32_t(arg(c, 1)), y = int32_t(arg(c, 2));
+    if (!pw || x < 0 || y < 0 || x >= pw->w || y >= pw->h) {
+        set_eax(c, 0);
+        return;
+    }
+    int32_t px, py;
+    client_origin(parent, &px, &py);
+    auto order = window_z_order(parent);
+    for (auto i = order.rbegin(); i != order.rend(); ++i) {
+        auto *w = find_window(*i);
+        int32_t wx, wy;
+        client_origin(*i, &wx, &wy);
+        if (w && px + x >= wx && py + y >= wy && int64_t(px) + x < int64_t(wx) + w->w &&
+            int64_t(py) + y < int64_t(wy) + w->h) {
+            set_eax(c, *i);
+            return;
+        }
+    }
+    set_eax(c, parent);
+}
+// GetDialogBaseUnits: the system font's average character, 8 x 16.
+void dialog_base_units(X86 *c) {
+    set_eax(c, 16u << 16 | 8u);
+}
 void window_at_point(X86 *c) {
     set_eax(c, mouse_window(0, int32_t(arg(c, 0)), int32_t(arg(c, 1))));
 }
@@ -1884,12 +1914,31 @@ bool dialog_set_text(uint32_t hwnd, uint32_t id, const std::string &text) {
         main->surface.dirty = true;
     return true;
 }
+void dialog_from_template(X86 *c, uint32_t t, uint32_t size, uint32_t proc, uint32_t param);
 void dialog_box(X86 *c) {
-    uint32_t name = arg(c, 1), proc = arg(c, 3), param = arg(c, 4), size = 0, entry = 0, t = 0;
+    uint32_t name = arg(c, 1), size = 0, entry = 0, t = 0;
     if (name <= 0xffff && (entry = resource_find(5, name)))
         t = resource_data(entry, &size);
-    if (!t || dlg.shown || !g_message_waiter || rd16(t + 2) == 0xffff /* DLGTEMPLATEEX */) {
-        LOGW("DialogBoxParamA(%u): not shown (no template, a nested or extended dialog, or no host); IDOK", name);
+    if (!t) {
+        LOGW("DialogBoxParamA(%u): no such dialog template; IDOK", name);
+        set_eax(c, 1);
+        return;
+    }
+    dialog_from_template(c, t, size, arg(c, 3), arg(c, 4));
+}
+// DialogBoxIndirectParamA(instance, template, parent, proc, param): the
+// template is in memory, so its size is only bounded by the guest's memory.
+void dialog_box_indirect(X86 *c) {
+    uint32_t t = arg(c, 1);
+    if (!t || !gm_valid(t, 18)) {
+        set_eax(c, 0xffffffffu);
+        return;
+    }
+    dialog_from_template(c, t, 0x10000, arg(c, 3), arg(c, 4));
+}
+void dialog_from_template(X86 *c, uint32_t t, uint32_t size, uint32_t proc, uint32_t param) {
+    if (dlg.shown || !g_message_waiter || rd16(t + 2) == 0xffff /* DLGTEMPLATEEX */) {
+        LOGW("DialogBox: not shown (a nested or extended dialog, or no host); IDOK");
         set_eax(c, 1);
         return;
     }
@@ -2432,6 +2481,9 @@ const ImportShim shims[] = {
     U("SetCapture", 1, set_capture),
     U("ReleaseCapture", 0, release_capture),
     U("WindowFromPoint", 2, window_at_point),
+    U("ChildWindowFromPoint", 3, child_at_point),
+    U("GetDialogBaseUnits", 0, dialog_base_units),
+    U("DialogBoxIndirectParamA", 5, dialog_box_indirect),
     U("MonitorFromWindow", 2, monitor_window),
     U("MonitorFromPoint", 3, monitor_point),
     U("MonitorFromRect", 2, monitor_rect),

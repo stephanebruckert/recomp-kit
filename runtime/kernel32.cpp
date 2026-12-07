@@ -1905,6 +1905,18 @@ void k_GetSystemDirectoryA(X86 *c) {
     set_eax(c, len);
 }
 
+void k_GetWindowsDirectoryA(X86 *c) {
+    static const char dir[] = "C:\\Windows";
+    uint32_t buf = arg(c, 0), size = arg(c, 1);
+    uint32_t len = sizeof dir - 1;
+    if (size <= len || !gm_valid(buf, len + 1)) {
+        set_eax(c, len + 1);
+        return;
+    }
+    memcpy(g_mem + buf, dir, len + 1);
+    set_eax(c, len);
+}
+
 void k_GetLogicalDriveStringsA(X86 *c) {
     logical_drive_strings(c, false);
 }
@@ -6221,6 +6233,7 @@ const ImportShim g_kernel32_shims[] = {
     {"KERNEL32.dll", "GetVolumeInformationA", 8, k_GetVolumeInformationA},
     {"KERNEL32.dll", "GetDiskFreeSpaceA", 5, k_GetDiskFreeSpaceA},
     {"KERNEL32.dll", "GetSystemDirectoryA", 2, k_GetSystemDirectoryA},
+    {"KERNEL32.dll", "GetWindowsDirectoryA", 2, k_GetWindowsDirectoryA},
     {"KERNEL32.dll", "GetLogicalDriveStringsA", 2, k_GetLogicalDriveStringsA},
     {"KERNEL32.dll", "GetDriveTypeA", 1, k_GetDriveTypeA},
     // modules and process state

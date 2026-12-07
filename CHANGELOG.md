@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Borland C++ programs (Creep): the translator handles `ENTER` (a frame with
+  no nesting level). A 256-colour system palette: the twenty static colours,
+  and the middle of the last realized palette, which
+  `GetSystemPaletteEntries` reads back (an 8-bit DIB's identity palette was
+  all black). `MoveWindow`, `ChildWindowFromPoint`, `GetDialogBaseUnits`,
+  `DialogBoxIndirectParamA`, `GetWindowsDirectoryA`, `joyGetNumDevs`.
 - MFC 4 programs (Matchbox): `WH_CBT` hooks hear `HCBT_CREATEWND` before a
   window's `WM_NCCREATE`, which is where MFC attaches its C++ window objects;
   without it none of their handlers ran. The common controls MFC's

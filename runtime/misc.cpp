@@ -1128,13 +1128,6 @@ void a_RegDenied(X86 *c) {
 void g_GetStockObject(X86 *c) {
     set_eax(c, 0x00031000 + arg(c, 0));
 }
-void g_GetSystemPaletteEntries(X86 *c) {
-    // There is no host palette behind these DCs. Reporting zero entries is the
-    // documented "no palette" answer; the DirectDraw shims own real palettes.
-    log_once("GetSystemPaletteEntries",
-             "GetSystemPaletteEntries: no host palette, returning 0 entries");
-    set_eax(c, 0);
-}
 
 // -------------------------------------------------------------------------
 // SHELL32 / ole32
@@ -2495,6 +2488,10 @@ static void avi_no_sample(X86 *c) {
     set_eax(c, 0xffffffffu);
 }
 
+// joyGetNumDevs: no joystick driver slots.
+void m_joy_none(X86 *c) {
+    set_eax(c, 0);
+}
 const ImportShim g_misc_shims[] = {
     // ADVAPI32
     {"ADVAPI32.dll", "GetUserNameA", 2, a_GetUserNameA},
@@ -2531,7 +2528,6 @@ const ImportShim g_misc_shims[] = {
     {"ADVAPI32.dll", "RegReplaceKeyW", 4, a_RegDenied},
     // GDI32
     {"GDI32.dll", "GetStockObject", 1, g_GetStockObject},
-    {"GDI32.dll", "GetSystemPaletteEntries", 4, g_GetSystemPaletteEntries},
     // SHELL32
     {"SHELL32.dll", "ShellExecuteA", 6, s_ShellExecuteA},
     {"SHELL32.dll", "SHGetFileInfoA", 5, s_SHGetFileInfoA},
@@ -2682,6 +2678,7 @@ const ImportShim g_misc_shims[] = {
     {"WINMM.dll", "joyGetDevCapsA", 3, m_joy_unplugged},
     {"WINMM.dll", "joyGetPosEx", 2, m_joy_unplugged},
     {"WINMM.dll", "joyGetPos", 2, m_joy_unplugged},
+    {"WINMM.dll", "joyGetNumDevs", 0, m_joy_none},
     {"WINMM.dll", "mciGetDeviceIDA", 1, nullptr},
     // No MCI devices yet: a command string is answered with no device, so a
     // game that plays its MIDI music through MCI goes on silently.
