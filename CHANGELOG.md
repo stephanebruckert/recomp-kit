@@ -8,6 +8,9 @@
   `GetSystemPaletteEntries` reads back (an 8-bit DIB's identity palette was
   all black). `MoveWindow`, `ChildWindowFromPoint`, `GetDialogBaseUnits`,
   `DialogBoxIndirectParamA`, `GetWindowsDirectoryA`, `joyGetNumDevs`.
+- A message box or dialog the runtime draws is presented even when no window
+  has drawn yet: a program that greets with a box before its first frame
+  waited on a box nobody could see, and the input to close it never came.
 - MFC 4 programs (Matchbox): `WH_CBT` hooks hear `HCBT_CREATEWND` before a
   window's `WM_NCCREATE`, which is where MFC attaches its C++ window objects;
   without it none of their handlers ran. The common controls MFC's

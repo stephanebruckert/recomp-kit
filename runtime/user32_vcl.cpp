@@ -1904,6 +1904,9 @@ void draw_dialog(uint32_t *argb, int w, int h, int32_t origin_x, int32_t origin_
         }
     }
 }
+bool modal_overlay_shown() {
+    return box.shown || dlg.shown;
+}
 bool dialog_set_text(uint32_t hwnd, uint32_t id, const std::string &text) {
     if (!dlg.shown || hwnd != dlg.hwnd)
         return false;
