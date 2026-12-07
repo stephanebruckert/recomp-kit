@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- MFC 4 programs (Matchbox): `WH_CBT` hooks hear `HCBT_CREATEWND` before a
+  window's `WM_NCCREATE`, which is where MFC attaches its C++ window objects;
+  without it none of their handlers ran. The common controls MFC's
+  `CToolBar` and `CStatusBar` are (`ToolbarWindow32`: picture buttons from a
+  bitmap strip, separators, check buttons, `TB_*`; `msctls_statusbar32`:
+  sunken parts, `SB_*`), and `InitCommonControls` by its ordinal.
+- Polygon regions are exact: `CreatePolygonRgn` keeps the pixel rows inside
+  (even-odd or winding), and `PtInRegion` and clipping use them.
+  `SelectClipRgn` and `SelectObject` place a region in the window's device
+  units, so a child window's clip lands on its own pixels.
+- `CreatePen`, `LocalReAlloc`, `lstrcmpA`/`lstrcmpiA`, `GetShortPathNameA`,
+  `GlobalGetAtomNameA`, `GlobalFlags`, `LocalFileTimeToFileTime`,
+  `GetDlgItem`, `SendDlgItemMessageA`, `GetWindowTextLengthA`,
+  `GetClassNameA`, `CopyRect`, `SetRectEmpty`, `AppendMenuA`,
+  `LoadAcceleratorsA`/`TranslateAcceleratorA`, the `DeferWindowPos` trio,
+  `InvalidateRgn`, `SHGetFileInfoA` (display and type names), the MM_TEXT
+  mapping-mode calls (`SetMapMode`, the extent and viewport-origin ones,
+  `LPtoDP`/`DPtoLP`), `CreateRectRgnIndirect`, `PtVisible`, `GetCharWidthA`,
+  `GetTextFaceA`, and the DC getters MFC's `CDC` reads back. Printing, DDE
+  and shell drag-and-drop imports have stack counts only.
+- A guest crash report prints the registers and the top of the guest stack,
+  whose return addresses name the callers.
+
 - The system BUTTON, EDIT and COMBOBOX classes (`user32_controls.cpp`): push
   buttons (owner-drawn ones through `WM_DRAWITEM`), check boxes, radio buttons
   and group boxes; a one-line edit field (typing, selection, caret, `EM_*`);
