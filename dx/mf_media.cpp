@@ -208,9 +208,9 @@ bool Media::next_video(VideoFrame *out) {
             // 8-bit film; MS Video 1 and RLE give 16-bit RGB or a palette.
             // Indeo 5 decodes to YUV 4:1:0, a chroma sample per 4x4 block.
             const bool known = f.format == AV_PIX_FMT_YUV420P || f.format == AV_PIX_FMT_YUV410P ||
-                               f.format == AV_PIX_FMT_RGB24 ||
-                               f.format == AV_PIX_FMT_BGR24 || f.format == AV_PIX_FMT_PAL8 ||
-                               f.format == AV_PIX_FMT_RGB555LE || f.format == AV_PIX_FMT_RGB565LE;
+                               f.format == AV_PIX_FMT_RGB24 || f.format == AV_PIX_FMT_BGR24 ||
+                               f.format == AV_PIX_FMT_PAL8 || f.format == AV_PIX_FMT_RGB555LE ||
+                               f.format == AV_PIX_FMT_RGB565LE;
             if (!known || f.width <= 0 || f.height <= 0) {
                 av_frame_unref(s_->frame);
                 continue; // an unexpected layout is skipped, not drawn wrong
@@ -311,7 +311,7 @@ void Media::fill_audio(size_t samples) {
 // refused, which callers report as an unsupported file.
 struct Media::State {
     FILE *file = nullptr;
-    long data_at = 0;        // the PCM payload, read as it plays
+    long data_at = 0; // the PCM payload, read as it plays
     size_t data_bytes = 0, pos = 0;
     int32_t rate = 0, channels = 0, bits = 0;
     std::vector<int16_t> pcm;

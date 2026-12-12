@@ -117,7 +117,8 @@ bool menu_key_escape();
 // MessageBox shown over the game until answered; 0 when there is no host.
 // A modal dialog's static text, set by its procedure; false for other windows.
 bool dialog_set_text(uint32_t hwnd, uint32_t id, const std::string &text);
-uint32_t message_box_modal(X86 *c, const std::string &title, const std::string &text, uint32_t type);
+uint32_t message_box_modal(X86 *c, const std::string &title, const std::string &text,
+                           uint32_t type);
 void display_rect(uint32_t out);
 void alias_ansi(X86 *c, const char *name);
 // Registers the system control classes (STATIC) on first use.

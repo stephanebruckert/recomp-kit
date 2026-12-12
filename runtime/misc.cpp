@@ -67,7 +67,6 @@ uint32_t child_module_handle(const std::string &module_name) {
     return 0;
 }
 
-
 namespace {
 // Atomic: set by the first read, and a guest thread running free reads it as well
 // (host_millis_quiet).
@@ -926,7 +925,8 @@ void s_SHGetValueA(X86 *c) {
     uint32_t key = heap_alloc(4, true);
     uint32_t rc = key ? reg_call(c, a_RegOpenKeyExA, {arg(c, 0), arg(c, 1), 0, 0x20019u, key}) : 8;
     if (rc == 0) {
-        rc = reg_call(c, a_RegQueryValueExA, {rd32(key), arg(c, 2), 0, arg(c, 3), arg(c, 4), arg(c, 5)});
+        rc = reg_call(c, a_RegQueryValueExA,
+                      {rd32(key), arg(c, 2), 0, arg(c, 3), arg(c, 4), arg(c, 5)});
         reg_call(c, a_RegCloseKey, {rd32(key)});
     }
     if (key)
@@ -936,9 +936,12 @@ void s_SHGetValueA(X86 *c) {
 // SHSetValueA(hkey, subkey, value, type, data, size)
 void s_SHSetValueA(X86 *c) {
     uint32_t key = heap_alloc(4, true);
-    uint32_t rc = key ? reg_call(c, a_RegCreateKeyExA, {arg(c, 0), arg(c, 1), 0, 0, 0, 0xf003fu, 0, key, 0}) : 8;
+    uint32_t rc =
+        key ? reg_call(c, a_RegCreateKeyExA, {arg(c, 0), arg(c, 1), 0, 0, 0, 0xf003fu, 0, key, 0})
+            : 8;
     if (rc == 0) {
-        rc = reg_call(c, a_RegSetValueExA, {rd32(key), arg(c, 2), 0, arg(c, 3), arg(c, 4), arg(c, 5)});
+        rc = reg_call(c, a_RegSetValueExA,
+                      {rd32(key), arg(c, 2), 0, arg(c, 3), arg(c, 4), arg(c, 5)});
         reg_call(c, a_RegCloseKey, {rd32(key)});
     }
     if (key)
@@ -1624,7 +1627,8 @@ void m_WinExec(X86 *c) {
         return;
     }
     if (child)
-        LOGW("WinExec(%s): %s is a game of its own, but this host cannot start it", line.c_str(), child);
+        LOGW("WinExec(%s): %s is a game of its own, but this host cannot start it", line.c_str(),
+             child);
     set_eax(c, 2); // ERROR_FILE_NOT_FOUND
 }
 

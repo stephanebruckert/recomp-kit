@@ -1578,7 +1578,8 @@ uint32_t message_box_default(uint32_t type) {
 }
 
 void u_MessageBoxA(X86 *c) {
-    std::string title = cp1252_to_utf8(gm_str(arg(c, 2), 256)), text = cp1252_to_utf8(gm_str(arg(c, 1), 1024));
+    std::string title = cp1252_to_utf8(gm_str(arg(c, 2), 256)),
+                text = cp1252_to_utf8(gm_str(arg(c, 1), 1024));
     uint32_t answer = message_box_modal(c, title, text, arg(c, 3));
     if (answer) {
         LOGW("MessageBoxA: [%s] %s -> %u", title.c_str(), text.c_str(), answer);

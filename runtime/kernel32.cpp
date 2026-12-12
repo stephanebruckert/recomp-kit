@@ -451,8 +451,9 @@ static const std::map<std::string, std::string> *disc_names(int disc) {
     auto it = cache.find(disc);
     if (it == cache.end()) {
         std::string host = host_path_for(split_path(k_discs[disc]), WIN32_FILE_READ);
-        it = cache.emplace(disc, host.empty() ? std::map<std::string, std::string>() : listing(host))
-                 .first;
+        it =
+            cache.emplace(disc, host.empty() ? std::map<std::string, std::string>() : listing(host))
+                .first;
     }
     return &it->second;
 }
@@ -1077,7 +1078,7 @@ void k_OpenFile(X86 *c) {
     auto fill = [&](uint32_t err) {
         if (of && gm_valid(of, 136)) {
             memset(g_mem + of, 0, 136);
-            g_mem[of] = 136; // cBytes
+            g_mem[of] = 136;   // cBytes
             g_mem[of + 1] = 1; // fFixedDisk
             wr16(of + 2, (uint16_t)err);
             gm_put_str(of + 8, name.c_str(), 128); // szPathName
@@ -1098,15 +1099,22 @@ void k_OpenFile(X86 *c) {
         set_eax(c, ok ? 1 : 0xffffffffu);
         return;
     }
-    uint32_t mode = style & 3, access = mode == 1 ? 0x40000000u : mode == 2 ? 0xc0000000u : 0x80000000u;
+    uint32_t mode = style & 3, access = mode == 1   ? 0x40000000u
+                                        : mode == 2 ? 0xc0000000u
+                                                    : 0x80000000u;
     // OF_CREATE opens the new file for writing whatever the access bits say:
     // TOCA saves its settings with OF_CREATE alone (mode 0, OF_READ).
     if (style & 0x1000)
         access |= 0x40000000u;
     X86 t = *c;
     t.r[R_ESP] = c->r[R_ESP] - 64;
-    const uint32_t args[7] = {arg(c, 0), access, 3 /* share read|write */, 0,
-                              (style & 0x1000) ? 2u /* CREATE_ALWAYS */ : 3u /* OPEN_EXISTING */, 0x80, 0};
+    const uint32_t args[7] = {arg(c, 0),
+                              access,
+                              3 /* share read|write */,
+                              0,
+                              (style & 0x1000) ? 2u /* CREATE_ALWAYS */ : 3u /* OPEN_EXISTING */,
+                              0x80,
+                              0};
     for (int a = 0; a < 7; a++)
         wr32(t.r[R_ESP] + 4 + 4 * a, args[a]);
     create_file_named(&t, name);
@@ -5771,7 +5779,8 @@ void disk_free_space(X86 *c) {
 // Every drive maps onto the game directory; the ones game.toml lists in
 // [setup] cd_drives answer as CD-ROM so a disc check by drive type passes.
 void drive_type_named(X86 *c, const std::string &root) {
-    const char letter = root.size() >= 2 && root[1] == ':' ? (char)toupper((unsigned char)root[0]) : 0;
+    const char letter =
+        root.size() >= 2 && root[1] == ':' ? (char)toupper((unsigned char)root[0]) : 0;
     const bool cd = letter && strchr(RECOMP_CD_DRIVES, letter) != nullptr;
     set_eax(c, cd ? 5 : 3); // DRIVE_CDROM : DRIVE_FIXED
 }

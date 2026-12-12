@@ -611,7 +611,8 @@ uint32_t play_sound(uint32_t name, uint32_t flags) {
     const uint8_t *fmt = nullptr, *data = nullptr;
     uint32_t data_bytes = 0;
     for (size_t at = 12; at + 8 <= wav.size();) {
-        uint32_t n = wav[at + 4] | wav[at + 5] << 8 | wav[at + 6] << 16 | uint32_t(wav[at + 7]) << 24;
+        uint32_t n =
+            wav[at + 4] | wav[at + 5] << 8 | wav[at + 6] << 16 | uint32_t(wav[at + 7]) << 24;
         n = uint32_t(std::min<size_t>(n, wav.size() - at - 8));
         if (!memcmp(wav.data() + at, "fmt ", 4) && n >= 16)
             fmt = wav.data() + at + 8;
@@ -644,7 +645,8 @@ void snd_play_sound(X86 *c) {
 void play_sound_a(X86 *c) {
     uint32_t flags = arg(c, 2);
     // A resource (SND_RESOURCE) or a system alias is not a file the kit has.
-    set_eax(c, (flags & 0x40000) == 0x40000 || (flags & 0x10000) ? 0 : play_sound(arg(c, 0), flags));
+    set_eax(c,
+            (flags & 0x40000) == 0x40000 || (flags & 0x10000) ? 0 : play_sound(arg(c, 0), flags));
 }
 void num_devices(X86 *c) {
     set_eax(c, 1);
@@ -654,12 +656,12 @@ void num_devices(X86 *c) {
         "_INMM.dll", #name, n, fn                                                                  \
     }
 const ImportShim shims[] = {
-    W(waveOutOpen, 6, open_wave),        W(waveOutClose, 1, close_wave),
-    W(waveOutPrepareHeader, 3, prepare), W(waveOutUnprepareHeader, 3, unprepare),
-    W(waveOutWrite, 3, write_wave),      W(waveOutPause, 1, pause_wave),
-    W(waveOutRestart, 1, restart),       W(waveOutReset, 1, reset_wave),
-    W(waveOutGetPosition, 3, position),  W(waveOutSetVolume, 2, set_volume),
-    W(waveOutGetVolume, 2, get_volume),  W(waveOutGetNumDevs, 0, num_devices),
+    W(waveOutOpen, 6, open_wave),         W(waveOutClose, 1, close_wave),
+    W(waveOutPrepareHeader, 3, prepare),  W(waveOutUnprepareHeader, 3, unprepare),
+    W(waveOutWrite, 3, write_wave),       W(waveOutPause, 1, pause_wave),
+    W(waveOutRestart, 1, restart),        W(waveOutReset, 1, reset_wave),
+    W(waveOutGetPosition, 3, position),   W(waveOutSetVolume, 2, set_volume),
+    W(waveOutGetVolume, 2, get_volume),   W(waveOutGetNumDevs, 0, num_devices),
     W(waveOutGetDevCapsA, 3, dev_caps_a), W(sndPlaySoundA, 2, snd_play_sound),
     W(PlaySoundA, 3, play_sound_a)};
 } // namespace

@@ -711,7 +711,8 @@ static bool light_vertices(const ComObj *dev, uint8_t *verts, uint32_t count) {
         if (len > 0)
             for (float &e : wn)
                 e /= len;
-        float wp[3] = {x * w[0] + y * w[4] + z * w[8] + w[12], x * w[1] + y * w[5] + z * w[9] + w[13],
+        float wp[3] = {x * w[0] + y * w[4] + z * w[8] + w[12],
+                       x * w[1] + y * w[5] + z * w[9] + w[13],
                        x * w[2] + y * w[6] + z * w[10] + w[14]};
         float rgb[3];
         for (int k = 0; k < 3; ++k)
@@ -719,7 +720,8 @@ static bool light_vertices(const ComObj *dev, uint8_t *verts, uint32_t count) {
         for (const L &l : lights) {
             bool has_dir = l.dir[0] != 0 || l.dir[1] != 0 || l.dir[2] != 0;
             float lv[3], att = 1;
-            if (l.type == 3 || l.type == 4 || (l.type == 1 && has_dir)) { // DIRECTIONAL, PARALLELPOINT
+            if (l.type == 3 || l.type == 4 ||
+                (l.type == 1 && has_dir)) { // DIRECTIONAL, PARALLELPOINT
                 for (int k = 0; k < 3; ++k)
                     lv[k] = -l.dir[k];
             } else {
@@ -740,8 +742,8 @@ static bool light_vertices(const ComObj *dev, uint8_t *verts, uint32_t count) {
             for (int k = 0; k < 3; ++k)
                 rgb[k] += l.color[k] * diffuse[k] * dot * att;
         }
-        uint32_t color = to255(diffuse[3]) << 24 | to255(rgb[0]) << 16 | to255(rgb[1]) << 8 |
-                         to255(rgb[2]);
+        uint32_t color =
+            to255(diffuse[3]) << 24 | to255(rgb[0]) << 16 | to255(rgb[1]) << 8 | to255(rgb[2]);
         // D3DLVERTEX: x y z reserved color specular tu tv; tu/tv stay at 24/28.
         uint32_t zero = 0;
         memcpy(v + 12, &zero, 4);
@@ -1460,7 +1462,9 @@ void Device_GetCaps(X86 *c) {
     // Each description is written at the size the caller declared in it.
     auto size_of = [&](uint32_t a) {
         uint32_t n = gm_valid(a, 4) ? rd32(a) : 0;
-        return device_desc_size_known(n) ? n : (version3(c) ? D3DDEVICEDESC_SIZE : D3DDEVICEDESC_V2_SIZE);
+        return device_desc_size_known(n)
+                   ? n
+                   : (version3(c) ? D3DDEVICEDESC_SIZE : D3DDEVICEDESC_V2_SIZE);
     };
     if (hw)
         write_device_desc(hw, true, size_of(hw));
@@ -2343,9 +2347,9 @@ void Device1_DeleteMatrix(X86 *c) {
 
 // One PROCESSVERTICES: what the host needs to draw its slots later.
 struct EbGroup {
-    uint32_t vtype = 0;     // D3DVT_VERTEX, D3DVT_LVERTEX or D3DVT_TLVERTEX
-    uint32_t vertices = 0;  // guest address of the group's first source vertex
-    uint32_t dest = 0;      // first slot
+    uint32_t vtype = 0;    // D3DVT_VERTEX, D3DVT_LVERTEX or D3DVT_TLVERTEX
+    uint32_t vertices = 0; // guest address of the group's first source vertex
+    uint32_t dest = 0;     // first slot
     uint32_t count = 0;
     float transform[D3DTRANSFORMSTATE_MAX][16];
     bool transform_set[D3DTRANSFORMSTATE_MAX];
@@ -2548,7 +2552,8 @@ void Device1_Execute(X86 *c) {
                 if (dest + n > 65536)
                     n = 65536 - dest;
                 const uint32_t src = vb + start * EB_VERTEX_SIZE;
-                if (!n || !gm_fits_n(src, n, EB_VERTEX_SIZE) || src + n * EB_VERTEX_SIZE > base + size) {
+                if (!n || !gm_fits_n(src, n, EB_VERTEX_SIZE) ||
+                    src + n * EB_VERTEX_SIZE > base + size) {
                     log_once("d3d.eb.pv", "d3d: PROCESSVERTICES source lies outside its buffer");
                     continue;
                 }
@@ -2749,8 +2754,9 @@ void D3D_CreateMaterial(X86 *c) {
         return;
     }
     ComObj *m = com_new(K_MATERIAL);
-    uint32_t view =
-        com_view(m, version3(c) ? IF_D3DMATERIAL3 : version1(c) ? IF_D3DMATERIAL : IF_D3DMATERIAL2);
+    uint32_t view = com_view(m, version3(c)   ? IF_D3DMATERIAL3
+                                : version1(c) ? IF_D3DMATERIAL
+                                              : IF_D3DMATERIAL2);
     if (!view) {
         com_release(m);
         com_ret(c, E_OUTOFMEMORY);
@@ -2791,8 +2797,8 @@ void D3D_FindDevice(X86 *c) {
     const uint32_t result_size = rd32(result + D3DFDR_OFF_dwSize);
     const uint32_t desc_size = (result_size - D3DFDR_OFF_ddHwDesc) / 2;
     if (rd32(search + D3DFDS_OFF_dwSize) != D3DFDS_SIZE || result_size < D3DFDR_OFF_ddHwDesc ||
-        !device_desc_size_known(desc_size) ||
-        result_size != D3DFDR_OFF_ddHwDesc + 2 * desc_size || !gm_valid(result, result_size)) {
+        !device_desc_size_known(desc_size) || result_size != D3DFDR_OFF_ddHwDesc + 2 * desc_size ||
+        !gm_valid(result, result_size)) {
         com_ret(c, DDERR_INVALIDPARAMS);
         return;
     }

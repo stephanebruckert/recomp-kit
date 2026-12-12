@@ -234,7 +234,7 @@ enum ComKind : uint16_t {
     K_D3D9QUERY,      // an occlusion or event query
     K_D3D9VS,
     K_D3D9PS,
-    K_EXECBUF,        // a Direct3D execute buffer: guest memory plus its D3DEXECUTEDATA
+    K_EXECBUF, // a Direct3D execute buffer: guest memory plus its D3DEXECUTEDATA
 };
 
 // A DirectInput joystick axis's DIPROP_RANGE, DIPROP_DEADZONE and
@@ -346,7 +346,8 @@ struct ComObj {
     uint32_t light_state[D3D_LIGHTSTATE_MAX] = {0};
     float transform[D3DTRANSFORMSTATE_MAX][16] = {{0}};
     bool transform_set[D3DTRANSFORMSTATE_MAX] = {false};
-    std::vector<float> d3d_matrices; // execute-buffer matrix handles, 16 floats per handle (1-based)
+    std::vector<float>
+        d3d_matrices; // execute-buffer matrix handles, 16 floats per handle (1-based)
 
     // --- K_VIEWPORT
     uint32_t vp_x = 0, vp_y = 0, vp_w = 0, vp_h = 0;
@@ -406,7 +407,7 @@ struct ComObj {
     uint32_t dsh_notify_flags = 0; // graph: IMediaEventEx::SetNotifyFlags
     uint32_t dsh_data = 0;         // sample: the audio data object it fills
     bool dsh_initialised = false;
-    uint32_t dsh_state = 0;                               // STREAMSTATE_STOP 0 / STREAMSTATE_RUN 1
+    uint32_t dsh_state = 0;    // STREAMSTATE_STOP 0 / STREAMSTATE_RUN 1
     uint32_t dsh_video = 0;    // multimedia stream: its video media stream, once added
     bool dsh_is_video = false; // media stream: the video one (IDirectDrawMediaStream)
     uint32_t md_buffer = 0, md_length = 0, md_actual = 0; // audio data: the guest buffer

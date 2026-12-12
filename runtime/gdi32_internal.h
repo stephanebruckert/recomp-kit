@@ -84,7 +84,7 @@ Rect to_device(uint32_t dc, Rect rect);
 // A region's rectangles where a DC draws them: region coordinates are the
 // window's device units, unmoved by the DC's origins.
 std::vector<Rect> region_clip(uint32_t dc, const Object &region);
-}
+} // namespace gdi
 
 uint32_t gdi_new_dc();
 

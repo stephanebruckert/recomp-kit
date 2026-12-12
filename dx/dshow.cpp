@@ -611,7 +611,7 @@ void release_playback(Source &s) {
 // ---------------------------------------------------------------------------
 struct Film {
     std::unique_ptr<mf::Media> media;
-    std::string name;  // the guest path, for the log
+    std::string name;   // the guest path, for the log
     uint32_t ddraw = 0; // the DirectDraw object AddMediaStream named
     bool running = false, done = false;
     double clock0 = 0, position = 0; // seconds: host time at the start; where a stop left it
@@ -897,7 +897,8 @@ void MM_AddMediaStream(X86 *c) {
         return;
     }
     if (!is_primary_audio(mspid)) {
-        log_once("dshow.purpose", "dshow: only the primary audio and video streams are served here");
+        log_once("dshow.purpose",
+                 "dshow: only the primary audio and video streams are served here");
         com_ret(c, MS_E_PURPOSEID);
         return;
     }
@@ -945,7 +946,9 @@ void MM_OpenFile(X86 *c) {
                 fclose(fh);
             }
             LOGW("dshow: OpenFile(%s): %s", guest.c_str(),
-                 !exists ? "no such file" : why.empty() ? "no video stream" : why.c_str());
+                 !exists       ? "no such file"
+                 : why.empty() ? "no video stream"
+                               : why.c_str());
             com_ret(c, exists ? MS_E_INCOMPATIBLE : HRESULT_FILE_NOT_FOUND);
             return;
         }
@@ -1467,8 +1470,8 @@ void DMS_CreateSample(X86 *c) {
             com_ret(c, f ? E_FAIL : MS_E_NOSTREAM);
             return;
         }
-        surface = ddraw_create_offscreen(dd, (uint32_t)f->media->width(),
-                                         (uint32_t)f->media->height());
+        surface =
+            ddraw_create_offscreen(dd, (uint32_t)f->media->width(), (uint32_t)f->media->height());
         if (!surface) {
             com_ret(c, E_OUTOFMEMORY);
             return;
@@ -1551,8 +1554,9 @@ void film_write_frame(ComObj *surface, const std::array<int32_t, 4> &r, const mf
             const uint32_t p = src[x * fr.width / w];
             const uint32_t R = (p >> 16) & 0xff, G = (p >> 8) & 0xff, B = p & 0xff;
             if (bpp == 16) {
-                const uint16_t v = rgb555 ? (uint16_t)(((R >> 3) << 10) | ((G >> 3) << 5) | (B >> 3))
-                                          : (uint16_t)(((R >> 3) << 11) | ((G >> 2) << 5) | (B >> 3));
+                const uint16_t v = rgb555
+                                       ? (uint16_t)(((R >> 3) << 10) | ((G >> 3) << 5) | (B >> 3))
+                                       : (uint16_t)(((R >> 3) << 11) | ((G >> 2) << 5) | (B >> 3));
                 memcpy(row + 2 * x, &v, 2);
             } else if (bpp == 24) {
                 row[3 * x] = (uint8_t)B;

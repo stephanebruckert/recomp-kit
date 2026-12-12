@@ -6666,7 +6666,7 @@ static void test_mss32_double_buffer() {
     CHECK_EQ(g_plays.size(), 1u); // appended, not restarted
     CHECK_EQ(g_queues.size(), 1u);
     CHECK_EQ(call_shim(ready, {smp}), 0xffffffffu); // both halves still queued
-    g_stream_played = 1024;                          // the host has played half 0
+    g_stream_played = 1024;                         // the host has played half 0
     CHECK_EQ(call_shim(ready, {smp}), 0u);
     call_shim(tramp("mss32.dll", "_AIL_end_sample@4"), {smp});
     call_shim(tramp("mss32.dll", "_AIL_release_sample_handle@4"), {smp});
@@ -6738,7 +6738,8 @@ static void test_mss32_arities() {
     // 22050 Hz 16-bit stereo: 1/16 s is 5512 bytes, rounded up to 5632.
     CHECK_EQ(call_shim(tramp("mss32.dll", "_AIL_minimum_sample_buffer_size@12"), {0, 22050, 3}),
              5632u);
-    CHECK_EQ(call_shim(tramp("mss32.dll", "_AIL_minimum_sample_buffer_size@12"), {0, 11025, 0}) % 256,
+    CHECK_EQ(call_shim(tramp("mss32.dll", "_AIL_minimum_sample_buffer_size@12"), {0, 11025, 0}) %
+                 256,
              0u);
     CHECK_EQ(call_shim(tramp("mss32.dll", "_AIL_enumerate_3D_providers@12"), {0, 0, 0}), 0u);
     CHECK_EQ(call_shim(tramp("mss32.dll", "_AIL_open_3D_provider@4"), {0}), 1u);
@@ -8374,19 +8375,19 @@ static void test_d3d_vertex_lighting() {
     wr32(ld + 4, 3); // D3DLIGHT_DIRECTIONAL
     for (int k = 0; k < 4; ++k)
         wrf32(ld + 8 + 4 * k, 1.0f);
-    wrf32(ld + 40, -1.0f); // direction (0, -1, 0): light from above
-    wr32(ld + 76, 1);      // D3DLIGHT_ACTIVE
-    CHECK_EQ(call_method(light, 4, {ld}), D3D_OK_); // SetLight
+    wrf32(ld + 40, -1.0f);                           // direction (0, -1, 0): light from above
+    wr32(ld + 76, 1);                                // D3DLIGHT_ACTIVE
+    CHECK_EQ(call_method(light, 4, {ld}), D3D_OK_);  // SetLight
     CHECK_EQ(call_method(vp, 13, {light}), D3D_OK_); // AddLight
 
     CHECK_EQ(call_method(d3d2, 5, {out, 0}), D3D_OK_); // CreateMaterial
     uint32_t mat = rd32(out), md = sc(0x180);
     gm_zero(md, 80);
     wr32(md, 80);
-    wrf32(md + 4, 1.0f);  // diffuse red
-    wrf32(md + 16, 1.0f); // diffuse alpha
-    CHECK_EQ(call_method(mat, 3, {md}), D3D_OK_);         // SetMaterial
-    CHECK_EQ(call_method(mat, 5, {dev, out}), D3D_OK_);   // GetHandle
+    wrf32(md + 4, 1.0f);                                     // diffuse red
+    wrf32(md + 16, 1.0f);                                    // diffuse alpha
+    CHECK_EQ(call_method(mat, 3, {md}), D3D_OK_);            // SetMaterial
+    CHECK_EQ(call_method(mat, 5, {dev, out}), D3D_OK_);      // GetHandle
     CHECK_EQ(call_method(dev, 25, {1, rd32(out)}), D3D_OK_); // LIGHTSTATE_MATERIAL
     CHECK_EQ(call_method(dev, 25, {2, 0}), D3D_OK_);         // LIGHTSTATE_AMBIENT
 
@@ -8538,14 +8539,14 @@ static void test_d3d5_execute_buffer() {
     uint32_t data = sc(0x340);
     gm_zero(data, 48);
     wr32(data, 48);
-    wr32(data + 8, 3);                // dwVertexCount
-    wr32(data + 12, 96);              // dwInstructionOffset
-    wr32(data + 16, ip - (buf + 96)); // dwInstructionLength
+    wr32(data + 8, 3);                             // dwVertexCount
+    wr32(data + 12, 96);                           // dwInstructionOffset
+    wr32(data + 16, ip - (buf + 96));              // dwInstructionLength
     CHECK_EQ(call_method(eb, 6, {data}), D3D_OK_); // SetExecuteData
 
-    CHECK_EQ(call_method(dev, 19, {}), D3D_OK_);           // BeginScene
-    CHECK_EQ(call_method(dev, 8, {eb, vp, 1}), D3D_OK_);   // Execute
-    CHECK_EQ(call_method(dev, 20, {}), D3D_OK_);           // EndScene
+    CHECK_EQ(call_method(dev, 19, {}), D3D_OK_);         // BeginScene
+    CHECK_EQ(call_method(dev, 8, {eb, vp, 1}), D3D_OK_); // Execute
+    CHECK_EQ(call_method(dev, 20, {}), D3D_OK_);         // EndScene
     // One draw per group; the mixed triangle and everything after EXIT are not drawn.
     CHECK_EQ(g_draws.size(), 2u);
     for (const DrawRecord &d : g_draws) {
@@ -8605,8 +8606,8 @@ static void test_device_desc_sizes() {
     wr32(result, dx5);
     wr32(result + dx5, 0xC3C3C3C3u);
     CHECK_EQ(call_method(d3d, 7, {search, result}), D3D_OK_); // FindDevice
-    CHECK_EQ(rd32(result + 0x14), 204u);       // hardware description
-    CHECK_EQ(rd32(result + 0x14 + 204), 204u); // software description
+    CHECK_EQ(rd32(result + 0x14), 204u);                      // hardware description
+    CHECK_EQ(rd32(result + 0x14 + 204), 204u);                // software description
     CHECK_EQ(rd32(result + dx5), 0xC3C3C3C3u);
     wr32(result, dx5 + 2); // a size naming no DirectX version
     CHECK_EQ(call_method(d3d, 7, {search, result}), DDERR_INVALIDPARAMS);
@@ -13313,7 +13314,8 @@ static void test_media_u8_wav() {
 // MCI digital video: the paths a game takes before and around a film.
 static void test_mci_device() {
     cpu_reset();
-    uint32_t send = tramp("WINMM.dll", "mciSendCommandA"), getid = tramp("WINMM.dll", "mciGetDeviceIDA");
+    uint32_t send = tramp("WINMM.dll", "mciSendCommandA"),
+             getid = tramp("WINMM.dll", "mciGetDeviceIDA");
     uint32_t p = sc(0x100);
     gm_zero(p, 32);
     // MCI_OPEN with MCI_OPEN_TYPE alone loads the driver and names a device.

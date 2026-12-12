@@ -18,7 +18,8 @@ const char *keys[] = {"rendering",        "ui_scale",    "wide_view",           
 #define RECOMP_WIDE_VIEW_DEFAULT 1
 #endif
 int desired[DISPLAY_ROW_COUNT] = {0, 0, RECOMP_WIDE_VIEW_DEFAULT, 0, 0, 0, 0, 1, 3};
-std::atomic<int> classic{0}, scale{0}, wide{RECOMP_WIDE_VIEW_DEFAULT}, fps{0}, overlay{0}, textures{1}, filtering{3};
+std::atomic<int> classic{0}, scale{0}, wide{RECOMP_WIDE_VIEW_DEFAULT}, fps{0}, overlay{0},
+    textures{1}, filtering{3};
 int scene_w = 0, scene_h = 0; // guest baton only
 // -1 not reported (no renderer), 0 empty, 1 replacement textures, 2 terrain detail only
 std::atomic<int> pack_contents{-1};
@@ -95,7 +96,8 @@ void mods_display_init() {
         // older profile saved: Enhanced, automatic scale, wide view, the
         // game's own pacing, the pack and 8x filtering. The saved value stays
         // on disk for a build that lists the row again.
-        static const int neutral[DISPLAY_ROW_COUNT] = {0, 0, RECOMP_WIDE_VIEW_DEFAULT, 0, 0, 0, 0, 1, 3};
+        static const int neutral[DISPLAY_ROW_COUNT] = {0, 0, RECOMP_WIDE_VIEW_DEFAULT, 0, 0, 0, 0,
+                                                       1, 3};
         if (!mods_settings_row_listed(i) && i != DISPLAY_WINDOW && i != DISPLAY_OVERLAY)
             desired[i] = neutral[i];
     }

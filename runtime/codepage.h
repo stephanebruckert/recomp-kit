@@ -45,7 +45,8 @@ inline std::string utf8_to_cp1252(const std::string &in) {
         unsigned char b = static_cast<unsigned char>(in[i]);
         uint32_t ch = b, n = 1;
         if (b >= 0xf0 && i + 3 < in.size()) {
-            ch = (b & 7u) << 18 | (in[i + 1] & 0x3fu) << 12 | (in[i + 2] & 0x3fu) << 6 | (in[i + 3] & 0x3fu);
+            ch = (b & 7u) << 18 | (in[i + 1] & 0x3fu) << 12 | (in[i + 2] & 0x3fu) << 6 |
+                 (in[i + 3] & 0x3fu);
             n = 4;
         } else if (b >= 0xe0 && i + 2 < in.size()) {
             ch = (b & 0xfu) << 12 | (in[i + 1] & 0x3fu) << 6 | (in[i + 2] & 0x3fu);

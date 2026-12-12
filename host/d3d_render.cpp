@@ -1281,8 +1281,8 @@ void D3DRenderer::Impl::setRenderTarget(const HostD3DSurface *target) {
         // with no remembered size, so this printed twice a frame in a race,
         // and on the web each line is a trip through the main thread.
         static int said_w = 0, said_h = 0, said_bpp = 0;
-        if (format_changed && (target->width != said_w || target->height != said_h ||
-                               target->bpp != said_bpp)) {
+        if (format_changed &&
+            (target->width != said_w || target->height != said_h || target->bpp != said_bpp)) {
             said_w = target->width;
             said_h = target->height;
             said_bpp = target->bpp;
@@ -1922,9 +1922,9 @@ void D3DRenderer::Impl::sealFrame(uint64_t f) {
                 in.legacy =
                     mods_display_classic() || host_frame_legacy({f}) || slot.materializedLayers;
                 in.offscreen_scene = host_scene_is_offscreen(slot.surface.id) != 0;
-                ++g_composited[in.legacy ? (mods_display_classic()        ? 1
-                                            : host_frame_legacy({f})    ? 2
-                                                                        : 3)
+                ++g_composited[in.legacy ? (mods_display_classic()   ? 1
+                                            : host_frame_legacy({f}) ? 2
+                                                                     : 3)
                                          : 0];
                 if (in.legacy) {
                     in.world = {};
@@ -3274,13 +3274,14 @@ bool D3DRenderer::Impl::replayLegacyFrame(uint64_t frame) {
                 if (j.width == width_ && j.height == height_) {
                     // Same size: whole rows.
                     for (int y = 0; y < height_; ++y)
-                        memcpy(data.data() + y * pitch, from + y * j.pitch[k], (size_t)width_ * bpp);
+                        memcpy(data.data() + y * pitch, from + y * j.pitch[k],
+                               (size_t)width_ * bpp);
                 } else {
                     // Centre sampling, with the column offsets worked out once.
                     std::vector<uint32_t> col((size_t)width_);
                     for (int x = 0; x < width_; ++x)
-                        col[(size_t)x] =
-                            (uint32_t)((int64_t)(2 * x + 1) * j.width / (2 * width_)) * (uint32_t)bpp;
+                        col[(size_t)x] = (uint32_t)((int64_t)(2 * x + 1) * j.width / (2 * width_)) *
+                                         (uint32_t)bpp;
                     for (int y = 0; y < height_; ++y) {
                         const int sy = (int)((int64_t)(2 * y + 1) * j.height / (2 * height_));
                         const uint8_t *row = from + (size_t)sy * j.pitch[k];
@@ -3450,8 +3451,8 @@ bool D3DRenderer::Impl::replayLegacyFrame(uint64_t frame) {
                 fprintf(stderr,
                         "[host] slow 3D read-back %.0f ms: wait %.0f, restore %.0f, journal %.0f "
                         "(%zu steps), finish %.0f\n",
-                        total / 1e6, rp_ns[0] / 1e6, rp_ns[1] / 1e6, rp_ns[2] / 1e6,
-                        j.steps.size(), rp_ns[3] / 1e6);
+                        total / 1e6, rp_ns[0] / 1e6, rp_ns[1] / 1e6, rp_ns[2] / 1e6, j.steps.size(),
+                        rp_ns[3] / 1e6);
         }
         replaying_ = false;
         j.done = true;

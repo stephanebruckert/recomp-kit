@@ -43,7 +43,8 @@ void e_handle(X86 *c) {
 std::string dialog_file(uint32_t ofn) {
     std::string ext = rd32(ofn + 60) ? gm_str(rd32(ofn + 60), 8) : "";
     if (ext.empty() && rd32(ofn + 12)) {
-        std::string pattern = gm_str(rd32(ofn + 12) + uint32_t(gm_str(rd32(ofn + 12), 256).size()) + 1, 64);
+        std::string pattern =
+            gm_str(rd32(ofn + 12) + uint32_t(gm_str(rd32(ofn + 12), 256).size()) + 1, 64);
         size_t dot = pattern.rfind('.');
         if (dot != std::string::npos && pattern.find_first_of("*?", dot) == std::string::npos)
             ext = pattern.substr(dot + 1);
@@ -63,7 +64,8 @@ void file_dialog(X86 *c, bool save) {
     OsStat st{};
     std::string host = win32_host_path(path);
     if (!save && (host.empty() || os_stat(host.c_str(), &st) != 0)) {
-        LOGW("%s: no saved file %s yet; cancelled", save ? "GetSaveFileNameA" : "GetOpenFileNameA", path.c_str());
+        LOGW("%s: no saved file %s yet; cancelled", save ? "GetSaveFileNameA" : "GetOpenFileNameA",
+             path.c_str());
         set_eax(c, 0); // as if the player cancelled
         return;
     }

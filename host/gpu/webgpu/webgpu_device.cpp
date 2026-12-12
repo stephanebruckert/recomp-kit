@@ -532,14 +532,12 @@ Buffer WebGpuDevice::create_buffer(uint64_t bytes, const void *contents) {
 }
 
 void WebGpuDevice::update(Buffer b, uint64_t offset, const void *bytes, uint64_t count) {
-    if (off_main())
-        {
-            std::vector<uint8_t> copy(static_cast<const uint8_t *>(bytes),
-                                      static_cast<const uint8_t *>(bytes) + count);
-            return on_main_void([=, this, copy = std::move(copy)] {
-                update(b, offset, copy.data(), copy.size());
-            });
-        }
+    if (off_main()) {
+        std::vector<uint8_t> copy(static_cast<const uint8_t *>(bytes),
+                                  static_cast<const uint8_t *>(bytes) + count);
+        return on_main_void(
+            [=, this, copy = std::move(copy)] { update(b, offset, copy.data(), copy.size()); });
+    }
     auto it = buffers_.find(b.id);
     if (it == buffers_.end() || !bytes || offset + count > it->second.bytes)
         return;
@@ -934,14 +932,13 @@ void WebGpuDevice::set_vertex_buffer(CommandBuffer cb, int slot, Buffer b, uint6
 }
 void WebGpuDevice::set_bytes(CommandBuffer cb, Stage stage, int slot, const void *bytes,
                              uint64_t count) {
-    if (off_main())
-        {
-            std::vector<uint8_t> copy(static_cast<const uint8_t *>(bytes),
-                                      static_cast<const uint8_t *>(bytes) + count);
-            return on_main_void([=, this, copy = std::move(copy)] {
-                set_bytes(cb, stage, slot, copy.data(), copy.size());
-            });
-        }
+    if (off_main()) {
+        std::vector<uint8_t> copy(static_cast<const uint8_t *>(bytes),
+                                  static_cast<const uint8_t *>(bytes) + count);
+        return on_main_void([=, this, copy = std::move(copy)] {
+            set_bytes(cb, stage, slot, copy.data(), copy.size());
+        });
+    }
     Cmd *c = cmd(cb);
     const int i =
         stage == Stage::Compute ? (slot >= 0 && slot < 8 ? slot : -1) : binding_index(stage, slot);

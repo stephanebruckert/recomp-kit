@@ -403,8 +403,7 @@ void advance() {
     feed_audio();
     if (show && g.have_cur)
         present(g.cur);
-    if (g.done && !g.have_next &&
-        (!g.audio_started || !host_audio_queued_bytes(g.channel))) {
+    if (g.done && !g.have_next && (!g.audio_started || !host_audio_queued_bytes(g.channel))) {
         g.playing = false;
         post_notify(MCI_NOTIFY_SUCCESSFUL);
     }

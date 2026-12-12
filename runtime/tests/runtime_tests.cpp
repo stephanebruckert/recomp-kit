@@ -1420,10 +1420,12 @@ static void test_files(X86 *c) {
           "OpenFile(OF_EXIST) finds the executable");
     check(g_mem[of] == 136 && rd16(of + 2) == 0, "OFSTRUCT has cBytes 136 and no error");
     uint32_t hf = call_import(c, "KERNEL32.dll", "OpenFile", {name, of, 0});
-    check(hf != 0xffffffffu && call_import(c, "KERNEL32.dll", "ReadFile", {hf, buf, 8, read_count, 0}) == 1 &&
+    check(hf != 0xffffffffu &&
+              call_import(c, "KERNEL32.dll", "ReadFile", {hf, buf, 8, read_count, 0}) == 1 &&
               memcmp(host, g_mem + buf, 8) == 0,
           "OpenFile(OF_READ) gives a handle ReadFile reads the executable through");
-    check(call_import(c, "KERNEL32.dll", "CloseHandle", {hf}) == 1, "CloseHandle of an OpenFile handle");
+    check(call_import(c, "KERNEL32.dll", "CloseHandle", {hf}) == 1,
+          "CloseHandle of an OpenFile handle");
     check(call_import(c, "KERNEL32.dll", "OpenFile", {missing, of, 0x4000}) == 0xffffffffu &&
               rd16(of + 2) == 2,
           "OpenFile of a missing file gives HFILE_ERROR and nErrCode ERROR_FILE_NOT_FOUND");
@@ -1950,8 +1952,8 @@ static void test_misc_shims(X86 *c) {
     check(gm_str(out) == "blue has 12 units (002a)", "wvsprintfA -> \"%s\"", gm_str(out).c_str());
     uint32_t out2 = scratch_block(128);
     call_import(c, "USER32.dll", "wsprintfA", {out2, fmt, put_str("red"), 7, 0xbeef});
-    check(gm_str(out2) == "red has 7 units (beef)", "wsprintfA reads its inline arguments -> \"%s\"",
-          gm_str(out2).c_str());
+    check(gm_str(out2) == "red has 7 units (beef)",
+          "wsprintfA reads its inline arguments -> \"%s\"", gm_str(out2).c_str());
 
     uint32_t spc = scratch_block(4), bps = scratch_block(4), fr = scratch_block(4),
              tot = scratch_block(4);
@@ -4578,7 +4580,8 @@ static void test_mod_seams(X86 *c) {
               "a file only one disc holds puts that disc in the drive");
         check(win32_host_path_op("D:\\MARK.CD2", WIN32_FILE_READ) == read + "discs/two/MARK.CD2",
               "of two discs, the one sharing names with the disc in the drive is put in");
-        check(win32_host_path_op("D:\\SHARED.TXT", WIN32_FILE_READ) == read + "discs/two/SHARED.TXT",
+        check(win32_host_path_op("D:\\SHARED.TXT", WIN32_FILE_READ) ==
+                  read + "discs/two/SHARED.TXT",
               "the disc in the drive answers first");
         check(win32_host_path_op("C:\\ONLY1.TXT", WIN32_FILE_READ).empty(),
               "a disc is reached only through the CD drive");
@@ -4586,7 +4589,8 @@ static void test_mod_seams(X86 *c) {
               "a file on no disc and not in the install is missing");
         // A listing of the drive sees every disc at once, each name once.
         uint32_t fd = scratch_block(320);
-        uint32_t hf = call_import(c, "KERNEL32.dll", "FindFirstFileA", {put_str("D:\\MARK.CD?"), fd});
+        uint32_t hf =
+            call_import(c, "KERNEL32.dll", "FindFirstFileA", {put_str("D:\\MARK.CD?"), fd});
         std::set<std::string> marks;
         if (hf != 0xffffffffu) {
             do

@@ -1076,7 +1076,8 @@ void QSWaveMixOpenWave(X86 *c) {
     else if (flags & (WMIX_FILE | WMIX_FILESTREAM))
         ok = read_wave_file(src, &w);
     else
-        log_once("qmixer.openwave", "qmixer: OpenWave source flags %08x are not implemented", flags);
+        log_once("qmixer.openwave", "qmixer: OpenWave source flags %08x are not implemented",
+                 flags);
     if (!ok) {
         set_eax(c, 0);
         return;

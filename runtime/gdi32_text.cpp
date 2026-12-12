@@ -83,10 +83,12 @@ struct Accented {
     uint8_t mark;
 };
 Accented latin1(uint32_t ch) {
-    static const char *const bases = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
-    static const uint8_t marks[64] = {1, 2, 3, 5, 4, 6, 0, 7, 1, 2, 3, 4, 1, 2, 3, 4, 0, 5, 1, 2, 3, 5,
-                                      4, 0, 0, 1, 2, 3, 4, 2, 0, 0, 1, 2, 3, 5, 4, 6, 0, 7, 1, 2, 3, 4,
-                                      1, 2, 3, 4, 0, 5, 1, 2, 3, 5, 4, 0, 0, 1, 2, 3, 4, 2, 0, 4};
+    static const char *const bases =
+        "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
+    static const uint8_t marks[64] = {1, 2, 3, 5, 4, 6, 0, 7, 1, 2, 3, 4, 1, 2, 3, 4,
+                                      0, 5, 1, 2, 3, 5, 4, 0, 0, 1, 2, 3, 4, 2, 0, 0,
+                                      1, 2, 3, 5, 4, 6, 0, 7, 1, 2, 3, 4, 1, 2, 3, 4,
+                                      0, 5, 1, 2, 3, 5, 4, 0, 0, 1, 2, 3, 4, 2, 0, 4};
     if (ch < 0xc0 || ch > 0xff)
         return {'?', 0};
     return {bases[ch - 0xc0], marks[ch - 0xc0]};

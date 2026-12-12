@@ -2015,12 +2015,15 @@ void report(FILE *out, bool abnormal) {
     {
         uint64_t n[4];
         host_d3d_composited_counts(n);
-        fprintf(out, "composited frames:  %llu world, %llu classic, %llu legacy, %llu materialized\n",
+        fprintf(out,
+                "composited frames:  %llu world, %llu classic, %llu legacy, %llu materialized\n",
                 (unsigned long long)n[0], (unsigned long long)n[1], (unsigned long long)n[2],
                 (unsigned long long)n[3]);
     }
-    fprintf(out, "legacy frames:      %llu detected (each stays legacy until the screen class changes)\n",
-            (unsigned long long)host_legacy_fallback_count());
+    fprintf(
+        out,
+        "legacy frames:      %llu detected (each stays legacy until the screen class changes)\n",
+        (unsigned long long)host_legacy_fallback_count());
     fprintf(out, "input:              %u changes announced, %u reads by the guest\n",
             host_input_notify_count(), host_input_read_count());
     fprintf(out, "audio:              %u plays, loudest sample %.3f\n", g_audio_plays,

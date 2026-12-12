@@ -107,7 +107,8 @@ void notify(X86 *c, uint32_t hwnd, uint32_t code) {
     if (!w || !w->parent)
         return;
     uint32_t parent = w->parent, id = w->id;
-    host_dispatch_to_wndproc(c, parent, 0x0111 /* WM_COMMAND */, (code << 16) | (id & 0xffff), hwnd);
+    host_dispatch_to_wndproc(c, parent, 0x0111 /* WM_COMMAND */, (code << 16) | (id & 0xffff),
+                             hwnd);
 }
 void invalidate(uint32_t hwnd) {
     if (Window *w = find_window(hwnd))
@@ -159,8 +160,8 @@ bool common(X86 *c, Window *w, uint32_t msg) {
 
 // ---- BUTTON ---------------------------------------------------------------
 struct ButtonState {
-    uint32_t check = 0;   // BST_UNCHECKED / CHECKED / INDETERMINATE
-    bool pushed = false;  // BST_PUSHED: drawn pressed
+    uint32_t check = 0;  // BST_UNCHECKED / CHECKED / INDETERMINATE
+    bool pushed = false; // BST_PUSHED: drawn pressed
     bool tracking = false;
 };
 std::map<uint32_t, ButtonState> buttons;
@@ -199,7 +200,8 @@ void paint_button(X86 *c, uint32_t hwnd, uint32_t into) {
         heap_free(item);
         return;
     }
-    const uint32_t back = parent_background(c, hwnd, 0x0135 /* WM_CTLCOLORBTN */, canvas.hdc, kFace);
+    const uint32_t back =
+        parent_background(c, hwnd, 0x0135 /* WM_CTLCOLORBTN */, canvas.hdc, kFace);
     canvas.text_color(enabled ? kText : kGrey);
     const uint32_t flags = style & 0x2000 ? 0x10 : kSingle; // BS_MULTILINE
     if (kind == 7) { // BS_GROUPBOX: a sunken frame with the caption on its top line
@@ -224,7 +226,8 @@ void paint_button(X86 *c, uint32_t hwnd, uint32_t into) {
         const int32_t box = 13, by = (height - box) / 2;
         const bool left_text = style & 0x20; // BS_LEFTTEXT
         const int32_t bx = left_text ? width - box : 0;
-        fill_rect(canvas.hdc, bx, by, bx + box, by + box, enabled && !state.pushed ? kWindow : kFace);
+        fill_rect(canvas.hdc, bx, by, bx + box, by + box,
+                  enabled && !state.pushed ? kWindow : kFace);
         fill_rect(canvas.hdc, bx, by, bx + box, by + 1, kShadow);
         fill_rect(canvas.hdc, bx, by, bx + 1, by + box, kShadow);
         fill_rect(canvas.hdc, bx + 1, by + 1, bx + box - 1, by + 2, kDark);
@@ -321,7 +324,10 @@ void button_proc(X86 *c) {
         return;
     case 0x0087: { // WM_GETDLGCODE
         const uint32_t kind = button_kind(w);
-        set_eax(c, kind == 1 ? 0x2010 : kind == 0 ? 0x2020 : kind == 4 || kind == 9 ? 0x2040 : 0x2000);
+        set_eax(c, kind == 1                ? 0x2010
+                   : kind == 0              ? 0x2020
+                   : kind == 4 || kind == 9 ? 0x2040
+                                            : 0x2000);
         return;
     }
     case 0x0201: // WM_LBUTTONDOWN
@@ -386,8 +392,8 @@ void button_proc(X86 *c) {
         set_eax(c, 0);
         return;
     case 0x00f2: // BM_GETSTATE
-        set_eax(c, buttons[hwnd].check | (buttons[hwnd].pushed ? 4 : 0) |
-                       (focused(c, hwnd) ? 8 : 0));
+        set_eax(c,
+                buttons[hwnd].check | (buttons[hwnd].pushed ? 4 : 0) | (focused(c, hwnd) ? 8 : 0));
         return;
     case 0x00f3: // BM_SETSTATE
         buttons[hwnd].pushed = wp != 0;
@@ -465,7 +471,8 @@ void paint_edit(X86 *c, uint32_t hwnd, uint32_t into) {
     if (!canvas.hdc)
         return;
     const uint32_t msg = ro || !enabled ? 0x0138 /* WM_CTLCOLORSTATIC */ : 0x0133 /* EDIT */;
-    const uint32_t back = parent_background(c, hwnd, msg, canvas.hdc, ro || !enabled ? kFace : kWindow);
+    const uint32_t back =
+        parent_background(c, hwnd, msg, canvas.hdc, ro || !enabled ? kFace : kWindow);
     fill_rect(canvas.hdc, 0, 0, width, height, back);
     int32_t pad = 1;
     if (border) {
@@ -474,8 +481,10 @@ void paint_edit(X86 *c, uint32_t hwnd, uint32_t into) {
     }
     canvas.text_color(enabled ? kText : kGrey);
     // The caret's character position, in the shown text (which may be masked).
-    const uint32_t caret_chars = char_count(real, e.caret), anchor_chars = char_count(real, e.anchor);
-    const uint32_t lo = std::min(caret_chars, anchor_chars), hi = std::max(caret_chars, anchor_chars);
+    const uint32_t caret_chars = char_count(real, e.caret),
+                   anchor_chars = char_count(real, e.anchor);
+    const uint32_t lo = std::min(caret_chars, anchor_chars),
+                   hi = std::max(caret_chars, anchor_chars);
     const std::string before = shown.substr(0, byte_at(shown, lo));
     const std::string selected = shown.substr(before.size(), byte_at(shown, hi) - before.size());
     const int32_t full = text(canvas.hdc, shown, 0, 0, 0x7fff, height, kSingle | kNoPrefix, true);
@@ -700,7 +709,8 @@ void edit_proc(X86 *c) {
     case 0x00b0: { // EM_GETSEL
         const auto &e = edits[hwnd];
         const std::string s = w ? w->title_utf8 : std::string();
-        uint32_t lo = char_count(s, std::min(e.caret, e.anchor)), hi = char_count(s, std::max(e.caret, e.anchor));
+        uint32_t lo = char_count(s, std::min(e.caret, e.anchor)),
+                 hi = char_count(s, std::max(e.caret, e.anchor));
         if (wp && gm_valid(wp, 4))
             wr32(wp, lo);
         if (lp && gm_valid(lp, 4))
@@ -726,7 +736,8 @@ void edit_proc(X86 *c) {
         return;
     }
     case 0x00c2: // EM_REPLACESEL
-        replace_selection(c, hwnd, w && w->unicode ? gm_wstr(lp) : cp1252_to_utf8(gm_str(lp)), true);
+        replace_selection(c, hwnd, w && w->unicode ? gm_wstr(lp) : cp1252_to_utf8(gm_str(lp)),
+                          true);
         set_eax(c, 0);
         return;
     case 0x00c5: // EM_LIMITTEXT
@@ -808,7 +819,8 @@ bool prefix_match(const std::string &item, const std::string &want, bool exact) 
     if (exact ? item.size() != want.size() : item.size() < want.size())
         return false;
     for (size_t i = 0; i < want.size(); ++i)
-        if (tolower(static_cast<unsigned char>(item[i])) != tolower(static_cast<unsigned char>(want[i])))
+        if (tolower(static_cast<unsigned char>(item[i])) !=
+            tolower(static_cast<unsigned char>(want[i])))
             return false;
     return true;
 }
@@ -826,7 +838,8 @@ int32_t find_item(const ComboState &s, int32_t after, const std::string &want, b
 // The edit child shows the selected item's text.
 void combo_show_selection(X86 *c, uint32_t hwnd) {
     auto &s = combos[hwnd];
-    const std::string text = s.sel >= 0 && size_t(s.sel) < s.items.size() ? s.items[size_t(s.sel)].text : "";
+    const std::string text =
+        s.sel >= 0 && size_t(s.sel) < s.items.size() ? s.items[size_t(s.sel)].text : "";
     if (Window *e = find_window(s.edit)) {
         e->title_utf8 = text;
         edits[s.edit].caret = 0;
@@ -846,8 +859,8 @@ void paint_combo(X86 *c, uint32_t hwnd, uint32_t into) {
     const ComboState s = combos[hwnd];
     const int32_t width = w->w, height = std::min<int32_t>(w->h, int32_t(s.item_height) + 6);
     const bool enabled = w->enabled, list_only = combo_kind(w) == 3, has_focus = focused(c, hwnd);
-    const std::string shown = s.sel >= 0 && size_t(s.sel) < s.items.size() ? s.items[size_t(s.sel)].text
-                                                                         : w->title_utf8;
+    const std::string shown =
+        s.sel >= 0 && size_t(s.sel) < s.items.size() ? s.items[size_t(s.sel)].text : w->title_utf8;
     Canvas canvas(hwnd, into);
     if (!canvas.hdc)
         return;
@@ -858,7 +871,8 @@ void paint_combo(X86 *c, uint32_t hwnd, uint32_t into) {
         canvas.text_color(enabled ? (has_focus ? kHighlightText : kText) : kGrey);
         if (has_focus)
             fill_rect(canvas.hdc, 3, 3, width - kArrow - 3, height - 3, kHighlight);
-        text(canvas.hdc, shown, 4, 2, width - kArrow - 3, height - 2, kSingle | kNoPrefix | kVCenter);
+        text(canvas.hdc, shown, 4, 2, width - kArrow - 3, height - 2,
+             kSingle | kNoPrefix | kVCenter);
     }
     // The arrow button.
     const int32_t ax = width - kArrow - 2, ay = 2, ab = height - 2, ar = width - 2;
@@ -882,11 +896,21 @@ void open_list(X86 *c, uint32_t hwnd) {
         return;
     int32_t x, y;
     client_origin(hwnd, &x, &y);
-    const int32_t rows = std::max<int32_t>(1, std::min<int32_t>(kVisibleItems, int32_t(s.items.size())));
+    const int32_t rows =
+        std::max<int32_t>(1, std::min<int32_t>(kVisibleItems, int32_t(s.items.size())));
     const int32_t top = y + std::min<int32_t>(w->h, int32_t(s.item_height) + 6);
-    uint32_t args[12] = {0x8 /* WS_EX_TOPMOST */, list_class_atom, 0, 0x80800000 /* WS_POPUP|WS_BORDER */,
-                         uint32_t(x), uint32_t(top), uint32_t(w->w), uint32_t(rows * int32_t(s.item_height) + 2),
-                         hwnd, 0, 0, 0};
+    uint32_t args[12] = {0x8 /* WS_EX_TOPMOST */,
+                         list_class_atom,
+                         0,
+                         0x80800000 /* WS_POPUP|WS_BORDER */,
+                         uint32_t(x),
+                         uint32_t(top),
+                         uint32_t(w->w),
+                         uint32_t(rows * int32_t(s.item_height) + 2),
+                         hwnd,
+                         0,
+                         0,
+                         0};
     uint32_t list = guest_call(c, imports_resolve("USER32.dll", "CreateWindowExA"), args, 12);
     if (!list)
         return;
@@ -929,7 +953,8 @@ void select_by_key(X86 *c, uint32_t hwnd, int32_t delta) {
     auto &s = combos[hwnd];
     if (s.items.empty())
         return;
-    int32_t next = s.sel < 0 ? 0 : std::max(0, std::min(int32_t(s.items.size()) - 1, s.sel + delta));
+    int32_t next =
+        s.sel < 0 ? 0 : std::max(0, std::min(int32_t(s.items.size()) - 1, s.sel + delta));
     if (next == s.sel)
         return;
     s.sel = next;
@@ -959,19 +984,21 @@ void list_proc(X86 *c) {
         fill_rect(canvas.hdc, 0, 0, 1, height, kDark);
         fill_rect(canvas.hdc, 0, height - 1, width, height, kDark);
         fill_rect(canvas.hdc, width - 1, 0, width, height, kDark);
-        for (int32_t i = s.top, row = 0; i < int32_t(s.items.size()) && row < kVisibleItems; ++i, ++row) {
+        for (int32_t i = s.top, row = 0; i < int32_t(s.items.size()) && row < kVisibleItems;
+             ++i, ++row) {
             const int32_t t = 1 + row * int32_t(s.item_height), b = t + int32_t(s.item_height);
             const bool hot = i == s.hot;
             if (hot)
                 fill_rect(canvas.hdc, 1, t, width - 1, b, kHighlight);
             canvas.text_color(hot ? kHighlightText : kText);
-            text(canvas.hdc, s.items[size_t(i)].text, 3, t, width - 2, b, kSingle | kNoPrefix | kVCenter);
+            text(canvas.hdc, s.items[size_t(i)].text, 3, t, width - 2, b,
+                 kSingle | kNoPrefix | kVCenter);
         }
         set_eax(c, 0);
         return;
     }
-    case 0x0200: // WM_MOUSEMOVE: the item under the pointer lights up
-    case 0x0201: // WM_LBUTTONDOWN
+    case 0x0200:   // WM_MOUSEMOVE: the item under the pointer lights up
+    case 0x0201:   // WM_LBUTTONDOWN
     case 0x0202: { // WM_LBUTTONUP
         if (!w || !combo) {
             set_eax(c, 0);
@@ -1018,10 +1045,18 @@ void combo_proc(X86 *c) {
         auto &s = combos[hwnd];
         if (w && combo_kind(w) != 3) {
             const int32_t h = std::min<int32_t>(w->h, int32_t(s.item_height) + 6);
-            uint32_t args[12] = {0, edit_class_atom, 0,
-                                 0x50000080 /* WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL */, 3, 3,
-                                 uint32_t(std::max(1, w->w - kArrow - 6)), uint32_t(std::max(1, h - 6)),
-                                 hwnd, 1001, 0, 0};
+            uint32_t args[12] = {0,
+                                 edit_class_atom,
+                                 0,
+                                 0x50000080 /* WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL */,
+                                 3,
+                                 3,
+                                 uint32_t(std::max(1, w->w - kArrow - 6)),
+                                 uint32_t(std::max(1, h - 6)),
+                                 hwnd,
+                                 1001,
+                                 0,
+                                 0};
             s.edit = guest_call(c, imports_resolve("USER32.dll", "CreateWindowExA"), args, 12);
         }
         set_eax(c, 0);
@@ -1061,7 +1096,8 @@ void combo_proc(X86 *c) {
         if (msg != 0x000c) {
             auto &s = combos[hwnd];
             if (combo_kind(w) == 3 && w) {
-                w->title_utf8 = s.sel >= 0 && size_t(s.sel) < s.items.size() ? s.items[size_t(s.sel)].text : "";
+                w->title_utf8 =
+                    s.sel >= 0 && size_t(s.sel) < s.items.size() ? s.items[size_t(s.sel)].text : "";
             }
         }
         break;
@@ -1089,7 +1125,8 @@ void combo_proc(X86 *c) {
         if (wp == 0x26 || wp == 0x28) {
             if (combos[hwnd].list) {
                 auto &s = combos[hwnd];
-                s.hot = std::max(0, std::min(int32_t(s.items.size()) - 1, s.hot + (wp == 0x28 ? 1 : -1)));
+                s.hot = std::max(
+                    0, std::min(int32_t(s.items.size()) - 1, s.hot + (wp == 0x28 ? 1 : -1)));
                 if (Window *l = find_window(s.list))
                     l->update_pending = true;
             } else
@@ -1123,12 +1160,13 @@ void combo_proc(X86 *c) {
         }
         set_eax(c, 0);
         return;
-    case 0x0143: // CB_ADDSTRING
+    case 0x0143:   // CB_ADDSTRING
     case 0x014a: { // CB_INSERTSTRING
         auto &s = combos[hwnd];
         ComboItem item{item_string(lp, wide), 0};
-        int32_t at = msg == 0x0143 || int32_t(wp) < 0 || size_t(wp) > s.items.size() ? int32_t(s.items.size())
-                                                                                     : int32_t(wp);
+        int32_t at = msg == 0x0143 || int32_t(wp) < 0 || size_t(wp) > s.items.size()
+                         ? int32_t(s.items.size())
+                         : int32_t(wp);
         if (msg == 0x0143 && w && (w->style & 0x100)) // CBS_SORT
             at = int32_t(std::upper_bound(s.items.begin(), s.items.end(), item,
                                           [](const ComboItem &a, const ComboItem &b) {
@@ -1162,7 +1200,7 @@ void combo_proc(X86 *c) {
     case 0x0147: // CB_GETCURSEL
         set_eax(c, uint32_t(combos[hwnd].sel));
         return;
-    case 0x0148: // CB_GETLBTEXT
+    case 0x0148:   // CB_GETLBTEXT
     case 0x0149: { // CB_GETLBTEXTLEN
         auto &s = combos[hwnd];
         if (wp >= s.items.size()) {
@@ -1182,8 +1220,8 @@ void combo_proc(X86 *c) {
         invalidate(hwnd);
         set_eax(c, 0);
         return;
-    case 0x014c: // CB_FINDSTRING
-    case 0x0158: // CB_FINDSTRINGEXACT
+    case 0x014c:   // CB_FINDSTRING
+    case 0x0158:   // CB_FINDSTRINGEXACT
     case 0x014d: { // CB_SELECTSTRING
         auto &s = combos[hwnd];
         int32_t i = find_item(s, int32_t(wp), item_string(lp, wide), msg == 0x0158);
@@ -1868,11 +1906,12 @@ void add_class(const char *key, const char *name, void (*proc)(X86 *), uint32_t 
 } // namespace
 
 void register_control_classes() {
-    add_class("Button", "BUTTON window procedure", button_proc, 0x4088 /* GLOBAL|PARENTDC|DBLCLKS */, 0);
+    add_class("Button", "BUTTON window procedure", button_proc,
+              0x4088 /* GLOBAL|PARENTDC|DBLCLKS */, 0);
     add_class("Edit", "EDIT window procedure", edit_proc, 0x4088, 0, &edit_class_atom);
     add_class("ComboBox", "COMBOBOX window procedure", combo_proc, 0x4088, 0);
-    add_class("ComboLBox", "COMBOLBOX window procedure", list_proc, 0x4808 /* GLOBAL|SAVEBITS|DBLCLKS */,
-              0, &list_class_atom);
+    add_class("ComboLBox", "COMBOLBOX window procedure", list_proc,
+              0x4808 /* GLOBAL|SAVEBITS|DBLCLKS */, 0, &list_class_atom);
     add_class("msctls_statusbar32", "STATUSBAR window procedure", status_bar_proc,
               0x4008 /* GLOBAL|DBLCLKS */, 0);
     add_class("ToolbarWindow32", "TOOLBAR window procedure", toolbar_proc, 0x4008, 0);

@@ -79,7 +79,9 @@ void window_visibility_changed(X86 *c, uint32_t hwnd, bool shown, bool activate)
         // The owner takes over, or else the frontmost other window. A window
         // with no area (the VCL's hidden TApplication window, every form's
         // owner) cannot be the one a player types into.
-        auto usable = [&](const Window *o) { return o && o != w && o->visible && o->w > 0 && o->h > 0; };
+        auto usable = [&](const Window *o) {
+            return o && o != w && o->visible && o->w > 0 && o->h > 0;
+        };
         next = usable(find_window(w->owner)) ? w->owner : 0;
         if (!next) {
             auto order = window_z_order(0);
@@ -1113,9 +1115,8 @@ void menu_string_named(X86 *c, bool wide) {
         set_eax(c, 0);
         return;
     }
-    set_eax(c, !arg(c, 2) || !arg(c, 3)
-                   ? (wide ? wide_units(m->text) : uint32_t(m->text.size()))
-                   : put_text(arg(c, 2), arg(c, 3), m->text, wide));
+    set_eax(c, !arg(c, 2) || !arg(c, 3) ? (wide ? wide_units(m->text) : uint32_t(m->text.size()))
+                                        : put_text(arg(c, 2), arg(c, 3), m->text, wide));
 }
 void menu_string(X86 *c) {
     menu_string_named(c, true);
@@ -1507,7 +1508,9 @@ void draw_bar(uint32_t *argb, int w, int h, int32_t origin_x, int32_t origin_y) 
         if (active)
             fill(argb, w, h, b.x + dx, b.y + dy, b.w, b.h, kHighlight);
         text(argb, w, h, b.x + dx + 7, b.y + dy + 1, label(items[i].text),
-             active ? kLight : disabled(items[i]) ? kGray : kText);
+             active               ? kLight
+             : disabled(items[i]) ? kGray
+                                  : kText);
     }
     if (!open || !items[size_t(open_menu.top)].submenu)
         return;
@@ -1627,12 +1630,14 @@ Box box_rect(int w, int h) {
     int bw = std::max(int(widest) * 8 + 40, int(box.buttons.size()) * (kButtonW + 8) + 24);
     int bh = 22 + 16 + int(box.lines.size()) * 16 + 16 + kButtonH + 12;
     Window *main = find_window(host_main_window());
-    int cx = main ? main->x + main->w / 2 : w / 2, cy = main ? main->y + std::min(main->h, h) / 2 : h / 2;
+    int cx = main ? main->x + main->w / 2 : w / 2,
+        cy = main ? main->y + std::min(main->h, h) / 2 : h / 2;
     return {cx - bw / 2, cy - bh / 2, bw, bh};
 }
 Box button_rect(const Box &r, size_t i) {
     int total = int(box.buttons.size()) * kButtonW + int(box.buttons.size() - 1) * 8;
-    return {r.x + (r.w - total) / 2 + int(i) * (kButtonW + 8), r.y + r.h - kButtonH - 12, kButtonW, kButtonH};
+    return {r.x + (r.w - total) / 2 + int(i) * (kButtonW + 8), r.y + r.h - kButtonH - 12, kButtonW,
+            kButtonH};
 }
 } // namespace
 void draw_message_box(uint32_t *argb, int w, int h, int32_t origin_x, int32_t origin_y) {
@@ -1660,12 +1665,13 @@ void draw_message_box(uint32_t *argb, int w, int h, int32_t origin_x, int32_t or
                 fill(argb, w, h, b.x + 4 + e, b.y + 4, 1, 1, kText),
                     fill(argb, w, h, b.x + 4 + e, b.y + b.h - 5, 1, 1, kText);
         const std::string &l = box.buttons[i].second;
-        text(argb, w, h, b.x + (b.w - int(l.size()) * 8) / 2 + (pressed ? 1 : 0), b.y + 4 + (pressed ? 1 : 0), l,
-             kText);
+        text(argb, w, h, b.x + (b.w - int(l.size()) * 8) / 2 + (pressed ? 1 : 0),
+             b.y + 4 + (pressed ? 1 : 0), l, kText);
     }
 }
 // The answer, or 0 when there is no host to show the box to.
-uint32_t message_box_modal(X86 *c, const std::string &title, const std::string &text_, uint32_t type) {
+uint32_t message_box_modal(X86 *c, const std::string &title, const std::string &text_,
+                           uint32_t type) {
     if (!g_message_waiter || box.shown)
         return 0;
     static const std::vector<std::vector<std::pair<uint32_t, std::string>>> sets = {
@@ -1683,7 +1689,8 @@ uint32_t message_box_modal(X86 *c, const std::string &title, const std::string &
     box.title = title.empty() ? "Error" : title;
     for (size_t start = 0;;) {
         size_t nl = text_.find('\n', start);
-        std::string line = text_.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+        std::string line =
+            text_.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
         box.lines.push_back(line);
@@ -1803,7 +1810,8 @@ bool draw_bitmap(uint32_t *argb, int w, int h, uint32_t id, const Box &where) {
             if (bpp == 24)
                 rgb = rd8(row + x * 3) | rd8(row + x * 3 + 1) << 8 | rd8(row + x * 3 + 2) << 16;
             else {
-                uint32_t bit = uint32_t(x) * bpp, index = (rd8(row + bit / 8) >> (8 - bpp - bit % 8)) & ((1u << bpp) - 1);
+                uint32_t bit = uint32_t(x) * bpp,
+                         index = (rd8(row + bit / 8) >> (8 - bpp - bit % 8)) & ((1u << bpp) - 1);
                 rgb = rd32(palette + index * 4) & 0xffffffu;
             }
             int px = where.x + x, py = where.y + y;
@@ -1819,8 +1827,8 @@ void small_text(uint32_t *argb, int w, int h, int x, int y, const std::string &s
             ch = '?';
         for (int yy = 0; yy < 8; ++yy)
             for (int xx = 0; xx < 6; ++xx)
-                if ((recomp_font::g_font6x8[ch - 32][yy] & (0x20 >> xx)) && x + xx >= 0 && x + xx < w &&
-                    y + yy >= 0 && y + yy < h)
+                if ((recomp_font::g_font6x8[ch - 32][yy] & (0x20 >> xx)) && x + xx >= 0 &&
+                    x + xx < w && y + yy >= 0 && y + yy < h)
                     argb[size_t(y + yy) * w + x + xx] = c;
         x += 6;
     }
@@ -1831,7 +1839,8 @@ void wrapped_text(uint32_t *argb, int w, int h, const DialogControl &ctl) {
     std::vector<std::string> lines;
     std::string line, word;
     auto flush_word = [&] {
-        if (line.size() + (line.empty() ? 0 : 1) + word.size() > size_t(per_line) && !line.empty()) {
+        if (line.size() + (line.empty() ? 0 : 1) + word.size() > size_t(per_line) &&
+            !line.empty()) {
             lines.push_back(line);
             line.clear();
         }
@@ -1885,11 +1894,15 @@ void draw_dialog(uint32_t *argb, int w, int h, int32_t origin_x, int32_t origin_
     for (auto ctl : dlg.controls) {
         ctl.rect.x -= origin_x;
         ctl.rect.y -= origin_y;
-        if (ctl.atom == 0x80 && (ctl.style & 15) == 7) { // a group box: an etched frame and its caption
+        if (ctl.atom == 0x80 &&
+            (ctl.style & 15) == 7) { // a group box: an etched frame and its caption
             const Box &b = ctl.rect;
-            fill(argb, w, h, b.x, b.y + 5, b.w, 1, kShadow), fill(argb, w, h, b.x, b.y + 6, b.w, 1, kLight);
-            fill(argb, w, h, b.x, b.y + b.h - 2, b.w, 1, kShadow), fill(argb, w, h, b.x, b.y + b.h - 1, b.w, 1, kLight);
-            fill(argb, w, h, b.x, b.y + 5, 1, b.h - 6, kShadow), fill(argb, w, h, b.x + 1, b.y + 6, 1, b.h - 7, kLight);
+            fill(argb, w, h, b.x, b.y + 5, b.w, 1, kShadow),
+                fill(argb, w, h, b.x, b.y + 6, b.w, 1, kLight);
+            fill(argb, w, h, b.x, b.y + b.h - 2, b.w, 1, kShadow),
+                fill(argb, w, h, b.x, b.y + b.h - 1, b.w, 1, kLight);
+            fill(argb, w, h, b.x, b.y + 5, 1, b.h - 6, kShadow),
+                fill(argb, w, h, b.x + 1, b.y + 6, 1, b.h - 7, kLight);
             fill(argb, w, h, b.x + b.w - 2, b.y + 5, 1, b.h - 6, kShadow),
                 fill(argb, w, h, b.x + b.w - 1, b.y + 5, 1, b.h - 5, kLight);
             if (!ctl.text.empty()) {
@@ -1963,14 +1976,16 @@ void dialog_from_template(X86 *c, uint32_t t, uint32_t size, uint32_t proc, uint
     uint32_t sw = 640, sh = 480, bpp = 32;
     win32_display_mode(&sw, &sh, &bpp);
     Window *main = find_window(host_main_window());
-    const int ox = main ? main->x + main->w / 2 : int(sw) / 2, oy = main ? main->y + std::min<int>(main->h, int(sh)) / 2 : int(sh) / 2;
+    const int ox = main ? main->x + main->w / 2 : int(sw) / 2,
+              oy = main ? main->y + std::min<int>(main->h, int(sh)) / 2 : int(sh) / 2;
     dlg.rect = {ox - (cw + 6) / 2, oy - (ch + 24) / 2, cw + 6, ch + 24};
     for (uint32_t i = 0; i < count && p < t + size; ++i) {
         p = (p + 3) & ~3u;
         DialogControl ctl{};
         ctl.style = rd32(p);
-        ctl.rect = {dlg.rect.x + 3 + px(int16_t(rd16(p + 8))), dlg.rect.y + 21 + py(int16_t(rd16(p + 10))),
-                    px(int16_t(rd16(p + 12))), py(int16_t(rd16(p + 14)))};
+        ctl.rect = {dlg.rect.x + 3 + px(int16_t(rd16(p + 8))),
+                    dlg.rect.y + 21 + py(int16_t(rd16(p + 10))), px(int16_t(rd16(p + 12))),
+                    py(int16_t(rd16(p + 14)))};
         ctl.id = rd16(p + 16);
         p += 18;
         uint32_t atom = 0, ordinal = 0;

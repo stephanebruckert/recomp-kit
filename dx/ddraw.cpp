@@ -3091,8 +3091,8 @@ void flip_wait() {
         return;
     using clock = std::chrono::steady_clock;
     static clock::time_point next;
-    const clock::duration period =
-        std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(1.0 / RECOMP_FLIP_HZ));
+    const clock::duration period = std::chrono::duration_cast<clock::duration>(
+        std::chrono::duration<double>(1.0 / RECOMP_FLIP_HZ));
     const clock::time_point now = clock::now();
     if (next.time_since_epoch().count() == 0 || now - next > 4 * period)
         next = now; // the first flip, or a long stall: start the grid again
@@ -3431,7 +3431,8 @@ void Surface_Lock(X86 *c) {
     // draws menu text there) needs no copy of the GPU picture first: the
     // writes are recorded and layered over it. Opt-in per game.
     if (!(g_rt_write_only && s->id == d3d_render_target_id()))
-        d3d_read_surface(s, r, (arg(c, 3) & DDLOCK_WRITEONLY) ? HOST_READ_LOCK_WRITE : HOST_READ_LOCK);
+        d3d_read_surface(s, r,
+                         (arg(c, 3) & DDLOCK_WRITEONLY) ? HOST_READ_LOCK_WRITE : HOST_READ_LOCK);
     // A Lock is a write about to happen: the guest takes a pointer and the
     // shim never sees the stores. Any revision a frame is holding has to be
     // taken now, because after this there is no "before" left.
@@ -3540,7 +3541,8 @@ void Surface_SetColorKey(X86 *c) {
     const bool had = s->has_ckey_src;
     const uint32_t had_lo = s->ckey_src_lo, had_hi = s->ckey_src_hi;
     auto resend_if_key_changed = [&]() {
-        if (s->has_ckey_src == had && (!had || (s->ckey_src_lo == had_lo && s->ckey_src_hi == had_hi)))
+        if (s->has_ckey_src == had &&
+            (!had || (s->ckey_src_lo == had_lo && s->ckey_src_hi == had_hi)))
             return;
         ddraw_after_write(s);
         if (s->texture_handle)
@@ -5191,7 +5193,7 @@ ComObj *ddraw_create_offscreen(ComObj *dd, uint32_t width, uint32_t height) {
         return nullptr;
     }
     dd->surfaces.push_back(s->id);
-    LOGV("ddraw: the runtime made a %ux%ux%u surface (pitch %u, pixels %08x)", s->width,
-         s->height, s->bpp, s->pitch, s->pixels);
+    LOGV("ddraw: the runtime made a %ux%ux%u surface (pitch %u, pixels %08x)", s->width, s->height,
+         s->bpp, s->pitch, s->pixels);
     return s;
 }
