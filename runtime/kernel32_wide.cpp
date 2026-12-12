@@ -596,6 +596,9 @@ void k_FileTimeToLocalFileTime(X86 *c) {
         memmove(g_mem + dst, g_mem + src, 8); // The virtual machine uses UTC.
     set_eax(c, ok ? 1 : 0);
 }
+void k_LocalFileTimeToFileTime(X86 *c) {
+    k_FileTimeToLocalFileTime(c); // UTC both ways
+}
 void k_FileTimeToSystemTime(X86 *c) {
     struct tm t{};
     uint16_t ms = 0;
@@ -1067,6 +1070,27 @@ void k_GlobalFindAtomW(X86 *c) {
 void k_GlobalFindAtomA(X86 *c) {
     global_find_atom(c, false);
 }
+// GlobalGetAtomNameA(atom, buffer, size): the name it was added with, or
+// "#n" for an integer atom; the length copied, without the terminator.
+void k_GlobalGetAtomNameA(X86 *c) {
+    uint16_t atom = uint16_t(arg(c, 0));
+    uint32_t out = arg(c, 1), size = arg(c, 2);
+    std::string name;
+    if (atom < 0xc000)
+        name = "#" + std::to_string(atom);
+    else
+        for (const auto &kv : g_atoms)
+            if (kv.second == atom)
+                name = kv.first;
+    if (name.empty() || !out || !size || !gm_valid(out, size)) {
+        set_eax(c, 0);
+        return;
+    }
+    uint32_t n = std::min<uint32_t>(uint32_t(name.size()), size - 1);
+    memcpy(g_mem + out, name.data(), n);
+    wr8(out + n, 0);
+    set_eax(c, n);
+}
 void k_GlobalDeleteAtom(X86 *c) {
     uint16_t atom = (uint16_t)arg(c, 0);
     auto ref = g_atom_refs.find(atom);
@@ -1196,6 +1220,7 @@ static const ImportShim g_kernel32_wide[] = {
     {"KERNEL32.dll", "GlobalAddAtomA", 1, k_GlobalAddAtomA},
     {"KERNEL32.dll", "GlobalFindAtomA", 1, k_GlobalFindAtomA},
     {"KERNEL32.dll", "GlobalDeleteAtom", 1, k_GlobalDeleteAtom},
+    {"KERNEL32.dll", "GlobalGetAtomNameA", 3, k_GlobalGetAtomNameA},
     {"KERNEL32.dll", "WaitForMultipleObjectsEx", 5, k_WaitForMultipleObjectsEx},
 
     {"KERNEL32.dll", "GetThreadLocale", 0, k_GetThreadLocale},
@@ -1220,6 +1245,7 @@ static const ImportShim g_kernel32_wide[] = {
     {"KERNEL32.dll", "OutputDebugStringW", 1, k_OutputDebugStringW},
     {"KERNEL32.dll", "GetDateFormatW", 6, k_GetDateFormatW},
     {"KERNEL32.dll", "FileTimeToLocalFileTime", 2, k_FileTimeToLocalFileTime},
+    {"KERNEL32.dll", "LocalFileTimeToFileTime", 2, k_LocalFileTimeToFileTime},
     {"KERNEL32.dll", "FileTimeToSystemTime", 2, k_FileTimeToSystemTime},
     {"KERNEL32.dll", "FileTimeToDosDateTime", 3, k_FileTimeToDosDateTime},
 

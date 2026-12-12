@@ -15,6 +15,68 @@
   millisecond counter and ran its frame-scaled game 7.5 times too fast.
 - FFmpeg decodes MPEG-1/2 video and MP2 in MPEG program streams, so DirectX
   Media films in .mpg play (Mission Nutrition's logos and intro).
+- Borland C++ programs (Creep): the translator handles `ENTER` (a frame with
+  no nesting level). A 256-colour system palette: the twenty static colours,
+  and the middle of the last realized palette, which
+  `GetSystemPaletteEntries` reads back (an 8-bit DIB's identity palette was
+  all black). `MoveWindow`, `ChildWindowFromPoint`, `GetDialogBaseUnits`,
+  `DialogBoxIndirectParamA`, `GetWindowsDirectoryA`, `joyGetNumDevs`.
+- A message box or dialog the runtime draws is presented even when no window
+  has drawn yet: a program that greets with a box before its first frame
+  waited on a box nobody could see, and the input to close it never came.
+- MFC 4 programs (Matchbox): `WH_CBT` hooks hear `HCBT_CREATEWND` before a
+  window's `WM_NCCREATE`, which is where MFC attaches its C++ window objects;
+  without it none of their handlers ran. The common controls MFC's
+  `CToolBar` and `CStatusBar` are (`ToolbarWindow32`: picture buttons from a
+  bitmap strip, separators, check buttons, `TB_*`; `msctls_statusbar32`:
+  sunken parts, `SB_*`), and `InitCommonControls` by its ordinal.
+- Polygon regions are exact: `CreatePolygonRgn` keeps the pixel rows inside
+  (even-odd or winding), and `PtInRegion` and clipping use them.
+  `SelectClipRgn` and `SelectObject` place a region in the window's device
+  units, so a child window's clip lands on its own pixels.
+- `CreatePen`, `LocalReAlloc`, `lstrcmpA`/`lstrcmpiA`, `GetShortPathNameA`,
+  `GlobalGetAtomNameA`, `GlobalFlags`, `LocalFileTimeToFileTime`,
+  `GetDlgItem`, `SendDlgItemMessageA`, `GetWindowTextLengthA`,
+  `GetClassNameA`, `CopyRect`, `SetRectEmpty`, `AppendMenuA`,
+  `LoadAcceleratorsA`/`TranslateAcceleratorA`, the `DeferWindowPos` trio,
+  `InvalidateRgn`, `SHGetFileInfoA` (display and type names), the MM_TEXT
+  mapping-mode calls (`SetMapMode`, the extent and viewport-origin ones,
+  `LPtoDP`/`DPtoLP`), `CreateRectRgnIndirect`, `PtVisible`, `GetCharWidthA`,
+  `GetTextFaceA`, and the DC getters MFC's `CDC` reads back. Printing, DDE
+  and shell drag-and-drop imports have stack counts only.
+- A guest crash report prints the registers and the top of the guest stack,
+  whose return addresses name the callers.
+
+- The system BUTTON, EDIT and COMBOBOX classes (`user32_controls.cpp`): push
+  buttons (owner-drawn ones through `WM_DRAWITEM`), check boxes, radio buttons
+  and group boxes; a one-line edit field (typing, selection, caret, `EM_*`);
+  drop-down and list-only combo boxes with their list in a popup. A program
+  that subclasses them (the VCL's `TButton`, `TBitBtn`, `TEdit`,
+  `TComboBox`) now gets working controls instead of empty holes.
+- Windows' focus and activation messages: `ShowWindow` activates the window it
+  shows (and hiding the active one hands activation to its owner or the
+  frontmost window), `SetActiveWindow`/`SetForegroundWindow` send
+  `WM_ACTIVATE`, `SetFocus` sends `WM_KILLFOCUS`/`WM_SETFOCUS`, and
+  `DefWindowProc`'s `WM_ACTIVATE` gives the window the keyboard. A VCL
+  program learns its active form from these.
+- `BeginPaint` sends `WM_ERASEBKGND` when the region asks for it (a window
+  shown, `InvalidateRect(.., TRUE)`, `RedrawWindow(RDW_ERASE)`), and
+  `DefWindowProc` fills the class background brush there.
+- ANSI programs' text is Windows-1252: the A window, menu and text functions
+  convert it to and from the runtime's UTF-8 (accented letters were '?'), and
+  the built-in font draws Latin-1 letters as their base letter with the accent.
+  `TextOutA`/`ExtTextOutA` draw (they were accepted and dropped).
+- A pointer position over a VCL program is a screen point: its first window is
+  the hidden 0x0 TApplication one, whose centred position was added to it.
+- ANSI Delphi (Delphi 2/3) programs: `LoadStringA`, `CallWindowProcA`,
+  `DefFrameProcA`, `DefMDIChildProcA`, `GetClassInfoA`, `GetWindowTextA`,
+  `DrawTextA`, `CharLowerA`, `GetKeyNameTextA`, `Get/Set/RemovePropA`,
+  `GetMenuStringA`, `InsertMenuA`, `InsertMenuItemA`, `SetWindowsHookExA`,
+  `PtInRect`, `OffsetRect`, `InflateRect`, `IsRectEmpty`, `EqualRect`,
+  `GetWindowRgn`, `WinHelpA`, `WaitForInputIdle`, `CreateFontIndirectA`,
+  `EnumFontsA`, `AddFontResourceA`/`RemoveFontResourceA`, `FindResourceA`,
+  `GlobalHandle`, `SysStringLen`, `VariantChangeTypeEx`,
+  `ImageList_AddMasked`, and `sndPlaySoundA`/`PlaySoundA` playing a .wav file.
 - The translator pops segment registers (`POP ES` and the like: 4 bytes,
   nothing loaded). SHLWAPI's `SHGetValueA`/`SHSetValueA` and path helpers
   (`PathFileExistsA`, `PathRemoveArgsA`, `PathRemoveFileSpecA`,

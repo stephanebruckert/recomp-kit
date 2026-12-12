@@ -4,6 +4,7 @@
 // Windows are bookkeeping only: no pixels are produced here. The host layer
 // (Task 7) pushes real events in with host_post_message() and the guest pulls
 // them out through PeekMessageA/GetMessageA exactly as it would on Win32.
+#include "codepage.h"
 #include "user32_internal.h"
 #include "gdi_image.h"
 #include "win32.h"
@@ -291,7 +292,7 @@ namespace {
 void create_window_body(X86 *c, bool wide) {
     uint32_t exstyle = arg(c, 0);
     std::string cls = class_key(arg(c, 1), wide);
-    std::string title = wide ? gm_wstr(arg(c, 2)) : gm_str(arg(c, 2));
+    std::string title = wide ? gm_wstr(arg(c, 2)) : cp1252_to_utf8(gm_str(arg(c, 2)));
     uint32_t style = arg(c, 3);
     int32_t x = (int32_t)arg(c, 4), y = (int32_t)arg(c, 5);
     int32_t w = (int32_t)arg(c, 6), h = (int32_t)arg(c, 7);
@@ -366,8 +367,13 @@ void create_window_body(X86 *c, bool wide) {
     // -1 from WM_CREATE does the same.
     // A procedure that does not handle WM_NCCREATE passes it to DefWindowProc,
     // which answers TRUE, so only an explicit FALSE cancels creation.
-    uint32_t nc = host_dispatch_to_wndproc(c, hwnd, 0x0081 /* WM_NCCREATE */, 0, cs);
-    bool cancelled = (win.wndproc != 0 && nc == 0);
+    bool cancelled = cs && user32::cbt_create_refused(c, hwnd, cs);
+    // A hook may have replaced the procedure (MFC subclasses here).
+    const Window *made = find_window(hwnd);
+    if (!cancelled) {
+        uint32_t nc = host_dispatch_to_wndproc(c, hwnd, 0x0081 /* WM_NCCREATE */, 0, cs);
+        cancelled = (made && made->wndproc != 0 && nc == 0);
+    }
     if (!cancelled) {
         uint32_t cr = host_dispatch_to_wndproc(c, hwnd, 0x0001 /* WM_CREATE */, 0, cs);
         cancelled = (cr == 0xffffffffu);
@@ -424,6 +430,7 @@ static void became_visible(Window *w, bool to_top) {
     if (to_top)
         reorder_window(w->hwnd, 0);
     w->update_pending = true;
+    w->erase_pending = true;
     if (!w->shown) {
         w->shown = true;
         post_geometry(w->hwnd, w, false, true);
@@ -459,8 +466,13 @@ void u_ShowWindow(X86 *c) {
     } else if (cmd == 1 || cmd == 9)
         w->style &= ~0x21000000u;
     set_eax(c, was ? 1 : 0);
+    const uint32_t hwnd = w->hwnd;
+    const bool activates = cmd != 4 && cmd != 7 && cmd != 8; // SW_*NOACTIVATE, SW_SHOWNA
     if (!was && w->visible)
-        became_visible(w, cmd != 4 && cmd != 7 && cmd != 8); // SW_*NOACTIVATE keeps stacking
+        became_visible(w, activates);
+    if (was != (cmd != 0))
+        user32::window_visibility_changed(c, hwnd, cmd != 0, activates && cmd != 6);
+    set_eax(c, was ? 1 : 0);
 }
 
 // UpdateWindow sends WM_PAINT directly to the window procedure, synchronously,
@@ -538,6 +550,28 @@ void u_SetWindowPos(X86 *c) {
     if (Window *w = find_window(arg(c, 0)))
         set_window_pos(c, w, arg(c, 1), int32_t(arg(c, 2)), int32_t(arg(c, 3)), int32_t(arg(c, 4)),
                        int32_t(arg(c, 5)), arg(c, 6));
+    set_eax(c, 1);
+}
+// MoveWindow(window, x, y, width, height, repaint): SetWindowPos without
+// changing the stacking or activation.
+void u_MoveWindow(X86 *c) {
+    if (Window *w = find_window(arg(c, 0)))
+        set_window_pos(c, w, 0, int32_t(arg(c, 1)), int32_t(arg(c, 2)), int32_t(arg(c, 3)),
+                       int32_t(arg(c, 4)), 0x0014 /* SWP_NOZORDER | SWP_NOACTIVATE */);
+    set_eax(c, 1);
+}
+// BeginDeferWindowPos / DeferWindowPos / EndDeferWindowPos: each deferred
+// move is made at once, so the end has nothing left to do.
+void u_BeginDeferWindowPos(X86 *c) {
+    set_eax(c, 0x00074001u);
+}
+void u_DeferWindowPos(X86 *c) {
+    if (Window *w = find_window(arg(c, 1)))
+        set_window_pos(c, w, arg(c, 2), int32_t(arg(c, 3)), int32_t(arg(c, 4)), int32_t(arg(c, 5)),
+                       int32_t(arg(c, 6)), arg(c, 7));
+    set_eax(c, arg(c, 0));
+}
+void u_EndDeferWindowPos(X86 *c) {
     set_eax(c, 1);
 }
 // The bounds a window had before a display took it over, by handle.
@@ -651,11 +685,15 @@ void u_SetRect(X86 *c) {
 // A null hwnd invalidates every window, which is what Windows does.
 void u_InvalidateRect(X86 *c) {
     uint32_t hwnd = arg(c, 0);
+    const bool erase = arg(c, 2) != 0;
     if (!hwnd) {
-        for (auto &kv : windows())
+        for (auto &kv : windows()) {
             kv.second.update_pending = true;
+            kv.second.erase_pending |= erase;
+        }
     } else if (Window *w = find_window(hwnd)) {
         w->update_pending = true;
+        w->erase_pending |= erase;
     }
     set_eax(c, 1);
 }
@@ -783,12 +821,12 @@ void u_GetWindowLongA(X86 *c) {
 void u_SetWindowTextA(X86 *c) {
     Window *w = find_window(arg(c, 0));
     if (w)
-        w->title_utf8 = gm_str(arg(c, 1));
+        w->title_utf8 = cp1252_to_utf8(gm_str(arg(c, 1)));
     set_eax(c, 1);
 }
 
 void u_SetDlgItemTextA(X86 *c) {
-    dialog_set_text(arg(c, 0), arg(c, 1), gm_str(arg(c, 2), 4096));
+    dialog_set_text(arg(c, 0), arg(c, 1), cp1252_to_utf8(gm_str(arg(c, 2), 4096)));
     set_eax(c, 1);
 }
 
@@ -1098,7 +1136,7 @@ void def_window_proc(X86 *c, bool wide) {
     switch (msg) {
     case 0x000c: // WM_SETTEXT
         if (w)
-            w->title_utf8 = wide ? gm_wstr(arg(c, 3)) : gm_str(arg(c, 3));
+            w->title_utf8 = wide ? gm_wstr(arg(c, 3)) : cp1252_to_utf8(gm_str(arg(c, 3)));
         set_eax(c, w ? 1 : 0);
         return;
     case 0x000d: // WM_GETTEXT
@@ -1110,6 +1148,11 @@ void def_window_proc(X86 *c, bool wide) {
     case 0x000f: // DefWindowProc validates an otherwise unhandled paint.
         if (w)
             w->update_pending = false;
+        set_eax(c, 0);
+        return;
+    case 0x0006: // WM_ACTIVATE: an activated window that is not minimized takes the keyboard.
+        if (w && (arg(c, 2) & 0xffff) && !(arg(c, 2) >> 16))
+            focus_window(c, hwnd);
         set_eax(c, 0);
         return;
     case 0x0021: // WM_MOUSEACTIVATE: children ask their parent first.
@@ -1132,9 +1175,20 @@ void def_window_proc(X86 *c, bool wide) {
         return;
     }
     case 0x0081: // WM_NCCREATE: TRUE, or creation is cancelled
-    case 0x0014: // WM_ERASEBKGND: the background counts as erased
         set_eax(c, 1);
         return;
+    case 0x0014: { // WM_ERASEBKGND: the class background brush, if it has one
+        auto it = w ? classes().find(w->cls) : classes().end();
+        uint32_t pixel;
+        if (it == classes().end() || !it->second.hbrush ||
+            !any_brush_color(it->second.hbrush, &pixel)) {
+            set_eax(c, 0);
+            return;
+        }
+        gdi::fill(arg(c, 2), {0, 0, w->w, w->h}, pixel);
+        set_eax(c, 1);
+        return;
+    }
     case 0x0010: // WM_CLOSE -> DestroyWindow
         destroy_window(c, hwnd);
         host_post_message(0, 0x0012 /* WM_QUIT */, 0, 0);
@@ -1168,6 +1222,14 @@ void u_BeginPaint(X86 *c) {
     uint32_t hwnd = arg(c, 0), ps = arg(c, 1);
     uint32_t hdc = gdi_window_dc(hwnd);
     Window *w = find_window(hwnd);
+    bool erased = true;
+    if (w && w->erase_pending) {
+        // The window erases its own background, or leaves it to WM_PAINT by
+        // answering 0 (fErase).
+        w->erase_pending = false;
+        erased = host_dispatch_to_wndproc(c, hwnd, 0x0014 /* WM_ERASEBKGND */, hdc, 0) != 0;
+        w = find_window(hwnd);
+    }
     if (w)
         w->update_pending = false; // BeginPaint validates the region
     if (recomp_env("TRACE_GDI"))
@@ -1175,7 +1237,7 @@ void u_BeginPaint(X86 *c) {
     if (ps) {
         memset(g_mem + ps, 0, 64);
         wr32(ps + 0, hdc);                         // hdc
-        wr32(ps + 4, 0);                           // fErase
+        wr32(ps + 4, erased ? 0 : 1);              // fErase
         wr32(ps + 8, 0);                           // rcPaint.left
         wr32(ps + 12, 0);                          // rcPaint.top
         wr32(ps + 16, (uint32_t)(w ? w->w : 640)); // rcPaint.right
@@ -1388,12 +1450,6 @@ void u_LoadIconA(X86 *c) {
 }
 // Accelerator tables: a handle so the game's message loop goes on, and no
 // keystroke is ever an accelerator (WM_KEYDOWN reaches the window instead).
-void u_LoadAcceleratorsA(X86 *c) {
-    set_eax(c, 0x0002a001);
-}
-void u_TranslateAcceleratorA(X86 *c) {
-    set_eax(c, 0);
-}
 void u_SetCursor(X86 *c) {
     uint32_t prev = g_cursor;
     g_cursor = arg(c, 0);
@@ -1522,7 +1578,7 @@ uint32_t message_box_default(uint32_t type) {
 }
 
 void u_MessageBoxA(X86 *c) {
-    std::string title = gm_str(arg(c, 2), 256), text = gm_str(arg(c, 1), 1024);
+    std::string title = cp1252_to_utf8(gm_str(arg(c, 2), 256)), text = cp1252_to_utf8(gm_str(arg(c, 1), 1024));
     uint32_t answer = message_box_modal(c, title, text, arg(c, 3));
     if (answer) {
         LOGW("MessageBoxA: [%s] %s -> %u", title.c_str(), text.c_str(), answer);
@@ -1842,6 +1898,12 @@ const ImportShim g_user32_shims[] = {
     {"USER32.dll", "ShowWindow", 2, u_ShowWindow},
     {"USER32.dll", "UpdateWindow", 1, u_UpdateWindow},
     {"USER32.dll", "SetWindowPos", 7, u_SetWindowPos},
+    {"USER32.dll", "MoveWindow", 6, u_MoveWindow},
+    {"USER32.dll", "BeginDeferWindowPos", 1, u_BeginDeferWindowPos},
+    {"USER32.dll", "DeferWindowPos", 8, u_DeferWindowPos},
+    {"USER32.dll", "EndDeferWindowPos", 1, u_EndDeferWindowPos},
+    {"USER32.dll", "InvalidateRgn", 3,
+     u_InvalidateRect}, // the whole window, as InvalidateRect does
     {"USER32.dll", "GetWindowRect", 2, u_GetWindowRect},
     {"USER32.dll", "GetClientRect", 2, u_GetClientRect},
     {"USER32.dll", "SystemParametersInfoA", 4, u_SystemParametersInfoA},
@@ -1869,8 +1931,6 @@ const ImportShim g_user32_shims[] = {
     {"USER32.dll", "BeginPaint", 2, u_BeginPaint},
     {"USER32.dll", "EndPaint", 2, u_EndPaint},
     {"USER32.dll", "LoadIconA", 2, u_LoadIconA},
-    {"USER32.dll", "LoadAcceleratorsA", 2, u_LoadAcceleratorsA},
-    {"USER32.dll", "TranslateAcceleratorA", 3, u_TranslateAcceleratorA},
     {"USER32.dll", "LoadCursorA", 2, u_LoadCursorA},
     {"USER32.dll", "ValidateRect", 2, u_ValidateRect},
     {"USER32.dll", "GetUpdateRect", 3, u_GetUpdateRect},

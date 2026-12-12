@@ -639,6 +639,12 @@ CASES += [
          "df28 df3a d9e8 df7a08 c3", integer_copy_setup),
 ]
 CASES += [
+    Case("ENTER builds a frame that LEAVE takes down", 0x0D02FF00,
+         [(0x0, "ENTER 0x10,0x0"), (0x4, "MOV dword ptr [EBP + -0x4],ECX"),
+          (0x7, "MOV EAX,dword ptr [EBP + -0x4]"), (0xa, "MOV EDX,EBP"), (0xc, "LEAVE"), (0xd, "RET")],
+         "C8 10 00 00  89 4D FC  8B 45 FC  89 EA  C9  C3", lambda rng: {"regs": rand_regs(rng)}),
+]
+CASES += [
     Case("FILD %s sign extends into qword" % size, 0x0D02C000 + i * 0x100,
          [(0, "FILD %s ptr [EAX]" % size), (2, "FISTP qword ptr [EDX]"), (4, "RET")],
          opcode + " df3a c3", integer_copy_setup)

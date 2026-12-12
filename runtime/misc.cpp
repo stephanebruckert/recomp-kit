@@ -1155,13 +1155,6 @@ void a_RegDenied(X86 *c) {
 void g_GetStockObject(X86 *c) {
     set_eax(c, 0x00031000 + arg(c, 0));
 }
-void g_GetSystemPaletteEntries(X86 *c) {
-    // There is no host palette behind these DCs. Reporting zero entries is the
-    // documented "no palette" answer; the DirectDraw shims own real palettes.
-    log_once("GetSystemPaletteEntries",
-             "GetSystemPaletteEntries: no host palette, returning 0 entries");
-    set_eax(c, 0);
-}
 
 // -------------------------------------------------------------------------
 // SHELL32 / ole32
@@ -1195,6 +1188,29 @@ void s_SHGetSpecialFolderPathA(X86 *c) {
     set_eax(c, 1);
 }
 
+// SHGetFileInfoA(path, attributes, info, size, flags): MFC asks for a
+// document's display name (SHGFI_DISPLAYNAME, 0x200), which is its file name;
+// a type name (SHGFI_TYPENAME, 0x400) is the extension's, "ABC File". No icons.
+void s_SHGetFileInfoA(X86 *c) {
+    uint32_t info = arg(c, 2), size = arg(c, 3), flags = arg(c, 4);
+    if (!info || size < 352 || !gm_valid(info, 352)) {
+        set_eax(c, 0);
+        return;
+    }
+    memset(g_mem + info, 0, 352);
+    std::string path = gm_str(arg(c, 0), 260);
+    std::string name = path.substr(path.find_last_of("\\/:") + 1);
+    if (flags & 0x200)
+        gm_put_str(info + 12, name.c_str(), 260);
+    if (flags & 0x400) {
+        size_t dot = name.rfind('.');
+        std::string ext = dot == std::string::npos ? "" : name.substr(dot + 1);
+        for (auto &ch : ext)
+            ch = char(toupper((unsigned char)ch));
+        gm_put_str(info + 272, (ext.empty() ? std::string("File") : ext + " File").c_str(), 80);
+    }
+    set_eax(c, 1);
+}
 void s_ShellExecuteA(X86 *c) {
     LOGW("ShellExecuteA(\"%s\", \"%s\"): nothing is launched from the runtime",
          gm_str(arg(c, 1), 64).c_str(), gm_str(arg(c, 2), 260).c_str());
@@ -2499,6 +2515,10 @@ static void avi_no_sample(X86 *c) {
     set_eax(c, 0xffffffffu);
 }
 
+// joyGetNumDevs: no joystick driver slots.
+void m_joy_none(X86 *c) {
+    set_eax(c, 0);
+}
 const ImportShim g_misc_shims[] = {
     // ADVAPI32
     {"ADVAPI32.dll", "GetUserNameA", 2, a_GetUserNameA},
@@ -2535,9 +2555,9 @@ const ImportShim g_misc_shims[] = {
     {"ADVAPI32.dll", "RegReplaceKeyW", 4, a_RegDenied},
     // GDI32
     {"GDI32.dll", "GetStockObject", 1, g_GetStockObject},
-    {"GDI32.dll", "GetSystemPaletteEntries", 4, g_GetSystemPaletteEntries},
     // SHELL32
     {"SHELL32.dll", "ShellExecuteA", 6, s_ShellExecuteA},
+    {"SHELL32.dll", "SHGetFileInfoA", 5, s_SHGetFileInfoA},
     {"SHELL32.dll", "SHGetSpecialFolderPathA", 4, s_SHGetSpecialFolderPathA},
     {"SHFOLDER.dll", "SHGetFolderPathA", 5, s_SHGetFolderPathA},
     // ole32
@@ -2625,6 +2645,33 @@ const ImportShim g_misc_shims[] = {
     {"WINMM.dll", "auxGetDevCapsA", 3, nullptr},
     {"WINMM.dll", "auxGetVolume", 2, nullptr},
     {"WINMM.dll", "auxSetVolume", 2, nullptr},
+    // MFC 4 programs (Matchbox) import these for printing, shell drag and drop,
+    // tabbed text and DDE; the counts keep an early call from unbalancing the stack.
+    {"KERNEL32.dll", "GetTempFileNameA", 4, nullptr},
+    {"USER32.dll", "GetTabbedTextExtentA", 5, nullptr},
+    {"USER32.dll", "TabbedTextOutA", 8, nullptr},
+    {"USER32.dll", "GrayStringA", 9, nullptr},
+    {"USER32.dll", "InvertRect", 2, nullptr},
+    {"USER32.dll", "GetNextDlgTabItem", 3, nullptr},
+    {"USER32.dll", "UnpackDDElParam", 4, nullptr},
+    {"USER32.dll", "ReuseDDElParam", 5, nullptr},
+    {"GDI32.dll", "CreatePatternBrush", 1, nullptr},
+    {"GDI32.dll", "CreateDCA", 4, nullptr},
+    {"GDI32.dll", "StartDocA", 2, nullptr},
+    {"comdlg32.dll", "PrintDlgA", 1, nullptr},
+    {"comdlg32.dll", "CommDlgExtendedError", 0, nullptr},
+    {"comdlg32.dll", "GetFileTitleA", 3, nullptr},
+    {"WINSPOOL.DRV", "OpenPrinterA", 3, nullptr},
+    {"WINSPOOL.DRV", "DocumentPropertiesA", 6, nullptr},
+    {"ADVAPI32.dll", "SetFileSecurityA", 3, nullptr},
+    {"ADVAPI32.dll", "GetFileSecurityA", 5, nullptr},
+    {"ADVAPI32.dll", "RegDeleteKeyA", 2, nullptr},
+    {"ADVAPI32.dll", "RegQueryValueA", 4, nullptr},
+    {"ADVAPI32.dll", "RegDeleteValueA", 2, nullptr},
+    {"ADVAPI32.dll", "RegSetValueA", 5, nullptr},
+    {"SHELL32.dll", "DragQueryFileA", 4, nullptr},
+    {"SHELL32.dll", "DragFinish", 1, nullptr},
+    {"SHELL32.dll", "ExtractIconA", 3, nullptr},
     // DirectX and third-party DLLs are owned by later tasks; these entries only
     // record the callee's pop count so an early call cannot unbalance the stack.
     // Direct3D 9, D3DX 9 and DirectInput 8: a shader-era game's graphics and
@@ -2661,6 +2708,7 @@ const ImportShim g_misc_shims[] = {
     {"WINMM.dll", "joyGetDevCapsA", 3, m_joy_unplugged},
     {"WINMM.dll", "joyGetPosEx", 2, m_joy_unplugged},
     {"WINMM.dll", "joyGetPos", 2, m_joy_unplugged},
+    {"WINMM.dll", "joyGetNumDevs", 0, m_joy_none},
     {"WINMM.dll", "mciGetDeviceIDA", 1, nullptr},
     // No MCI devices yet: a command string is answered with no device, so a
     // game that plays its MIDI music through MCI goes on silently.

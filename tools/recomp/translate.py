@@ -2971,6 +2971,8 @@ class Translator(object):
                 writes.add(R_ESP)
             elif m == "LEAVE":
                 writes.update((R_ESP, R_EBP))
+            elif m == "ENTER":
+                writes.update((R_ESP, R_EBP))
             elif m in ("MUL", "DIV", "IDIV", "RDTSC", "RDPMC"):
                 writes.update((R_EAX, R_EDX))
             elif m in ("CDQ", "CWD"):
@@ -3003,6 +3005,9 @@ class Translator(object):
                 adjustment = immediate * (-1 if m == "SUB" else 1)
             if m == "LEAVE":
                 new_delta = frame + 4 if frame is not None else None
+            elif m == "ENTER":
+                locals_ = parse_imm(ins.ops[0]) if ins.ops else 0
+                new_delta = delta - 4 - locals_ if delta is not None else None
             elif m == "POP" and ops[0].kind == "reg" and ops[0].reg == R_ESP:
                 new_delta = None
             elif adjustment is not None:
@@ -3010,6 +3015,8 @@ class Translator(object):
             else:
                 new_delta = None if R_ESP in writes else delta
             new_frame = None if R_EBP in writes else frame
+            if m == "ENTER" and delta is not None:
+                new_frame = delta - 4
             if (m == "MOV" and ins.ops == ["EBP", "ESP"]):
                 new_frame = delta
             return new_delta, new_frame, frozenset(result)
@@ -4549,6 +4556,14 @@ class Translator(object):
                     "c->r[4] += 2;"]
         if m == "LEAVE":
             return ["c->r[4] = c->r[5]; c->r[5] = rd32(c->r[4]); c->r[4] += 4;"]
+        if m == "ENTER":
+            # ENTER locals,0 (Borland's frames): PUSH EBP; MOV EBP,ESP; SUB ESP,locals.
+            # A nesting level copies outer frame pointers, which no compiler here emits.
+            locals_, level = parse_imm(ins.ops[0]), parse_imm(ins.ops[1]) if len(ins.ops) > 1 else 0
+            if level & 0x1f:
+                raise TranslateError("ENTER with nesting level %d" % level)
+            return ["c->r[4] -= 4; wr32(c->r[4], c->r[5]); c->r[5] = c->r[4]; c->r[4] -= %s;"
+                    % hexlit(locals_ & 0xffff)]
         if m == "SAHF":
             return ["x86_sahf(c);"]
         if m == "LAHF":

@@ -1,5 +1,6 @@
 // The cooperative USER32 model used by windowed compiler frameworks. Handles
 // name runtime-owned state; callbacks always re-enter through guest_call.
+#include "codepage.h"
 #include "user32_internal.h"
 #include "memory.h"
 #include "win32.h"
@@ -47,6 +48,60 @@ void window_created(uint32_t hwnd) {
         active = hwnd;
     if (!focus)
         focus = hwnd;
+}
+// Windows sends WM_ACTIVATE inside ShowWindow, and a VCL program keeps its
+// idea of the active form from it (Screen.ActiveForm): Mr. Matt centres a
+// dialog over that form in the dialog's OnShow, and with no active form it
+// re-created the dialog's window mid-show, which the VCL refuses. Only a real
+// change of active window sends anything, so a program's first window, active
+// from its creation, sees nothing new.
+// Activation moves with WM_ACTIVATE to the window losing it and then the one
+// gaining it, each naming the other; DefWindowProc's WM_ACTIVATE then gives
+// the new one the keyboard.
+void activate_window(X86 *c, uint32_t next) {
+    if (next == active)
+        return;
+    uint32_t old = active;
+    active = next;
+    if (old && find_window(old))
+        host_dispatch_to_wndproc(c, old, 6, 0, next); // WA_INACTIVE
+    if (next && find_window(next))
+        host_dispatch_to_wndproc(c, next, 6, 1, old); // WA_ACTIVE
+}
+void window_visibility_changed(X86 *c, uint32_t hwnd, bool shown, bool activate) {
+    const Window *w = find_window(hwnd);
+    if (!w || w->parent)
+        return;
+    uint32_t next = active;
+    if (shown && activate)
+        next = hwnd;
+    else if (!shown && hwnd == active) {
+        // The owner takes over, or else the frontmost other window. A window
+        // with no area (the VCL's hidden TApplication window, every form's
+        // owner) cannot be the one a player types into.
+        auto usable = [&](const Window *o) { return o && o != w && o->visible && o->w > 0 && o->h > 0; };
+        next = usable(find_window(w->owner)) ? w->owner : 0;
+        if (!next) {
+            auto order = window_z_order(0);
+            for (auto i = order.rbegin(); i != order.rend() && !next; ++i)
+                if (usable(find_window(*i)))
+                    next = *i;
+        }
+    }
+    activate_window(c, next);
+}
+// SetFocus's messages: WM_KILLFOCUS to the window losing the keyboard, then
+// WM_SETFOCUS to the one getting it, each naming the other. A VCL program
+// learns its active form and control from WM_SETFOCUS.
+void focus_window(X86 *c, uint32_t hwnd) {
+    uint32_t old = focus;
+    if (hwnd == old)
+        return;
+    focus = hwnd;
+    if (old && find_window(old))
+        host_dispatch_to_wndproc(c, old, 8, hwnd, 0);
+    if (hwnd && focus == hwnd && find_window(hwnd))
+        host_dispatch_to_wndproc(c, hwnd, 7, old, 0);
 }
 std::vector<uint32_t> window_z_order(uint32_t parent) {
     std::vector<uint32_t> result;
@@ -263,27 +318,46 @@ void set_timer(X86 *c) {
 void kill_timer(X86 *c) {
     set_eax(c, timers.erase({arg(c, 0), arg(c, 1)}) != 0);
 }
-std::string prop_key(uint32_t p) {
-    return p < 0x10000 ? "#atom" + std::to_string(p) : gm_wstr(p);
+// Property names key the same table from either API (UTF-8 both ways).
+std::string prop_key(uint32_t p, bool wide) {
+    return p < 0x10000 ? "#atom" + std::to_string(p) : wide ? gm_wstr(p) : gm_str(p);
 }
-void get_prop(X86 *c) {
+void prop_get(X86 *c, bool wide) {
     Window *w = find_window(arg(c, 0));
-    auto key = prop_key(arg(c, 1));
+    auto key = prop_key(arg(c, 1), wide);
     set_eax(c, w && w->props.count(key) ? w->props[key] : 0);
 }
-void set_prop(X86 *c) {
+void prop_set(X86 *c, bool wide) {
     Window *w = find_window(arg(c, 0));
     if (w)
-        w->props[prop_key(arg(c, 1))] = arg(c, 2);
+        w->props[prop_key(arg(c, 1), wide)] = arg(c, 2);
     set_eax(c, w != nullptr);
 }
-void remove_prop(X86 *c) {
+void prop_remove(X86 *c, bool wide) {
     Window *w = find_window(arg(c, 0));
-    auto key = prop_key(arg(c, 1));
+    auto key = prop_key(arg(c, 1), wide);
     uint32_t old = w && w->props.count(key) ? w->props[key] : 0;
     if (w)
         w->props.erase(key);
     set_eax(c, old);
+}
+void get_prop(X86 *c) {
+    prop_get(c, true);
+}
+void set_prop(X86 *c) {
+    prop_set(c, true);
+}
+void remove_prop(X86 *c) {
+    prop_remove(c, true);
+}
+void get_prop_a(X86 *c) {
+    prop_get(c, false);
+}
+void set_prop_a(X86 *c) {
+    prop_set(c, false);
+}
+void remove_prop_a(X86 *c) {
+    prop_remove(c, false);
 }
 void get_parent(X86 *c) {
     Window *w = find_window(arg(c, 0));
@@ -445,12 +519,12 @@ void get_active(X86 *c) {
 void set_active(X86 *c) {
     uint32_t hwnd = arg(c, 0), old = active;
     if (!hwnd || find_window(hwnd))
-        active = hwnd;
+        activate_window(c, hwnd);
     set_eax(c, old);
 }
 void foreground(X86 *c) {
     if (find_window(arg(c, 0))) {
-        active = arg(c, 0);
+        activate_window(c, arg(c, 0));
         set_eax(c, 1);
     } else
         set_eax(c, 0);
@@ -461,7 +535,7 @@ void get_focus(X86 *c) {
 void set_focus(X86 *c) {
     uint32_t hwnd = arg(c, 0), old = focus;
     if (!hwnd || find_window(hwnd))
-        focus = hwnd;
+        focus_window(c, hwnd);
     set_eax(c, old);
 }
 void get_capture(X86 *c) {
@@ -476,6 +550,36 @@ void set_capture(X86 *c) {
 void release_capture(X86 *c) {
     capture = 0;
     set_eax(c, 1);
+}
+// ChildWindowFromPoint(parent, x, y): the direct child under a point in the
+// parent's client area, hidden and disabled ones included; the parent when
+// none is, and nothing outside it.
+void child_at_point(X86 *c) {
+    uint32_t parent = arg(c, 0);
+    Window *pw = find_window(parent);
+    int32_t x = int32_t(arg(c, 1)), y = int32_t(arg(c, 2));
+    if (!pw || x < 0 || y < 0 || x >= pw->w || y >= pw->h) {
+        set_eax(c, 0);
+        return;
+    }
+    int32_t px, py;
+    client_origin(parent, &px, &py);
+    auto order = window_z_order(parent);
+    for (auto i = order.rbegin(); i != order.rend(); ++i) {
+        auto *w = find_window(*i);
+        int32_t wx, wy;
+        client_origin(*i, &wx, &wy);
+        if (w && px + x >= wx && py + y >= wy && int64_t(px) + x < int64_t(wx) + w->w &&
+            int64_t(py) + y < int64_t(wy) + w->h) {
+            set_eax(c, *i);
+            return;
+        }
+    }
+    set_eax(c, parent);
+}
+// GetDialogBaseUnits: the system font's average character, 8 x 16.
+void dialog_base_units(X86 *c) {
+    set_eax(c, 16u << 16 | 8u);
 }
 void window_at_point(X86 *c) {
     set_eax(c, mouse_window(0, int32_t(arg(c, 0)), int32_t(arg(c, 1))));
@@ -498,6 +602,68 @@ void map_points(X86 *c) {
         wr32(p + i * 8 + 4, rd32(p + i * 8 + 4) + dy);
     }
     set_eax(c, (uint32_t(uint16_t(dy)) << 16) | uint16_t(dx));
+}
+// The RECT helpers: left, top, right, bottom as signed DWORDs.
+bool read_rect(uint32_t p, int32_t r[4]) {
+    if (!p || !gm_valid(p, 16))
+        return false;
+    for (uint32_t i = 0; i < 4; ++i)
+        r[i] = int32_t(rd32(p + 4 * i));
+    return true;
+}
+void write_rect(uint32_t p, const int32_t r[4]) {
+    for (uint32_t i = 0; i < 4; ++i)
+        wr32(p + 4 * i, uint32_t(r[i]));
+}
+void point_in_rect(X86 *c) {
+    int32_t r[4], x = int32_t(arg(c, 1)), y = int32_t(arg(c, 2));
+    set_eax(c, read_rect(arg(c, 0), r) && x >= r[0] && x < r[2] && y >= r[1] && y < r[3]);
+}
+void offset_rect(X86 *c) {
+    int32_t r[4], dx = int32_t(arg(c, 1)), dy = int32_t(arg(c, 2));
+    if (!read_rect(arg(c, 0), r)) {
+        set_eax(c, 0);
+        return;
+    }
+    int32_t moved[4] = {r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy};
+    write_rect(arg(c, 0), moved);
+    set_eax(c, 1);
+}
+void inflate_rect(X86 *c) {
+    int32_t r[4], dx = int32_t(arg(c, 1)), dy = int32_t(arg(c, 2));
+    if (!read_rect(arg(c, 0), r)) {
+        set_eax(c, 0);
+        return;
+    }
+    int32_t grown[4] = {r[0] - dx, r[1] - dy, r[2] + dx, r[3] + dy};
+    write_rect(arg(c, 0), grown);
+    set_eax(c, 1);
+}
+void rect_empty(X86 *c) {
+    int32_t r[4];
+    set_eax(c, !read_rect(arg(c, 0), r) || r[2] <= r[0] || r[3] <= r[1]);
+}
+void equal_rect(X86 *c) {
+    int32_t a[4], b[4];
+    set_eax(c, read_rect(arg(c, 0), a) && read_rect(arg(c, 1), b) && !memcmp(a, b, sizeof a));
+}
+void copy_rect(X86 *c) {
+    int32_t r[4];
+    if (!read_rect(arg(c, 1), r) || !arg(c, 0) || !gm_valid(arg(c, 0), 16)) {
+        set_eax(c, 0);
+        return;
+    }
+    write_rect(arg(c, 0), r);
+    set_eax(c, 1);
+}
+void set_rect_empty(X86 *c) {
+    const int32_t r[4] = {};
+    if (!arg(c, 0) || !gm_valid(arg(c, 0), 16)) {
+        set_eax(c, 0);
+        return;
+    }
+    write_rect(arg(c, 0), r);
+    set_eax(c, 1);
 }
 void intersect_rect(X86 *c) {
     uint32_t out = arg(c, 0), a = arg(c, 1), b = arg(c, 2);
@@ -584,6 +750,8 @@ void redraw(X86 *c) {
     if (w) {
         if (arg(c, 3) & 1)
             w->update_pending = true;
+        if ((arg(c, 3) & 5) == 5) // RDW_INVALIDATE | RDW_ERASE
+            w->erase_pending = true;
         if (arg(c, 3) & 8)
             w->update_pending = false;
         if (arg(c, 3) & 0x100)
@@ -740,16 +908,29 @@ void ctrl_id(X86 *c) {
     Window *w = find_window(arg(c, 0));
     set_eax(c, w ? w->id : 0);
 }
-// GetDlgItem: the child of `hwnd` whose control ID is `id`, or NULL.
-void dlg_item(X86 *c) {
-    const uint32_t hwnd = arg(c, 0), id = arg(c, 1);
-    uint32_t found = 0;
+// GetDlgItem(dialog, id): the child window with that control id.
+uint32_t dialog_item(uint32_t parent, uint32_t id) {
     for (const auto &kv : windows())
-        if (hwnd && kv.second.parent == hwnd && kv.second.id == id) {
-            found = kv.first;
-            break;
-        }
-    set_eax(c, found);
+        if (parent && kv.second.parent == parent && kv.second.id == id)
+            return kv.first;
+    return 0;
+}
+void get_dialog_item(X86 *c) {
+    set_eax(c, dialog_item(arg(c, 0), arg(c, 1) & 0xffff));
+}
+// SendDlgItemMessageA(dialog, id, message, wparam, lparam).
+void send_dialog_item(X86 *c) {
+    uint32_t item = dialog_item(arg(c, 0), arg(c, 1) & 0xffff);
+    set_eax(c, item ? deliver_message(c, item, arg(c, 2), arg(c, 3), arg(c, 4), false) : 0);
+}
+void window_text_length(X86 *c) {
+    Window *w = find_window(arg(c, 0));
+    set_eax(c, w ? uint32_t(utf8_to_cp1252(w->title_utf8).size()) : 0);
+}
+void class_name_a(X86 *c) {
+    Window *w = find_window(arg(c, 0));
+    auto it = w ? classes().find(w->cls) : classes().end();
+    set_eax(c, put_text(arg(c, 1), arg(c, 2), it == classes().end() ? "" : it->second.name, false));
 }
 // COLORREF byte order (00BBGGRR), classic system palette, indices 0..29.
 const uint32_t colors[30] = {0xc8c8c8, 0,        0xd1b499, 0xdbcdbf, 0xf0f0f0, 0xffffff,
@@ -757,6 +938,10 @@ const uint32_t colors[30] = {0xc8c8c8, 0,        0xd1b499, 0xdbcdbf, 0xf0f0f0, 0
                              0xababab, 0xff9933, 0xffffff, 0xf0f0f0, 0xa0a0a0, 0x6d6d6d,
                              0,        0,        0xffffff, 0x696969, 0xe3e3e3, 0,
                              0xe1ffff, 0,        0xcc6600, 0xead1b9, 0xf2e4d7, 0xff9933};
+// GetMenuCheckMarkDimensions: 13 x 13, as SM_CXMENUCHECK reports.
+void check_mark_size(X86 *c) {
+    set_eax(c, 13u << 16 | 13u);
+}
 void sys_color(X86 *c) {
     uint32_t i = arg(c, 0);
     set_eax(c, i < 30 ? colors[i] : 0);
@@ -922,16 +1107,24 @@ void remove_menu_item(X86 *c) {
 void delete_menu_item(X86 *c) {
     remove_menu(c, true);
 }
-void menu_string(X86 *c) {
+void menu_string_named(X86 *c, bool wide) {
     auto *m = menu_item(arg(c, 0), arg(c, 1), arg(c, 4) & 0x400);
     if (!m) {
         set_eax(c, 0);
         return;
     }
-    set_eax(c, !arg(c, 2) || !arg(c, 3) ? wide_units(m->text)
-                                        : put_text(arg(c, 2), arg(c, 3), m->text, true));
+    set_eax(c, !arg(c, 2) || !arg(c, 3)
+                   ? (wide ? wide_units(m->text) : uint32_t(m->text.size()))
+                   : put_text(arg(c, 2), arg(c, 3), m->text, wide));
 }
-bool read_menu_info(uint32_t p, MenuItem *item) {
+void menu_string(X86 *c) {
+    menu_string_named(c, true);
+}
+void menu_string_a(X86 *c) {
+    menu_string_named(c, false);
+}
+// MENUITEMINFOA and W share one layout; only dwTypeData's text differs.
+bool read_menu_info(uint32_t p, MenuItem *item, bool wide = true) {
     if (!p || !gm_valid(p, 44) || (rd32(p) != 44 && rd32(p) != 48) || !gm_valid(p, rd32(p)))
         return false;
     uint32_t mask = rd32(p + 4);
@@ -953,7 +1146,7 @@ bool read_menu_info(uint32_t p, MenuItem *item) {
     if (mask & 32)
         item->data = rd32(p + 32);
     if ((mask & 0x40) || ((mask & 0x10) && !(item->type & 0x904)))
-        item->text = gm_wstr(rd32(p + 36));
+        item->text = wide ? gm_wstr(rd32(p + 36)) : cp1252_to_utf8(gm_str(rd32(p + 36)));
     if (mask & 0x10) {
         if (item->type & 0x100)
             item->data = rd32(p + 36);
@@ -1041,12 +1234,18 @@ bool insert_item(uint32_t menu, uint32_t before, bool position, const MenuItem &
     }
     return false;
 }
-void insert_menu_info(X86 *c) {
+void insert_menu_info_named(X86 *c, bool wide) {
     MenuItem item;
-    set_eax(c, read_menu_info(arg(c, 3), &item) &&
+    set_eax(c, read_menu_info(arg(c, 3), &item, wide) &&
                    insert_item(arg(c, 0), arg(c, 1), arg(c, 2) != 0, item));
 }
-void insert_menu(X86 *c) {
+void insert_menu_info(X86 *c) {
+    insert_menu_info_named(c, true);
+}
+void insert_menu_info_a(X86 *c) {
+    insert_menu_info_named(c, false);
+}
+void insert_menu_named(X86 *c, bool wide) {
     MenuItem item;
     uint32_t flags = arg(c, 2), value = arg(c, 4);
     item.type = flags & 0x6b64;
@@ -1060,10 +1259,35 @@ void insert_menu(X86 *c) {
     else if (flags & 4)
         item.bitmap = value;
     else if (!(flags & 0x800))
-        item.text = gm_wstr(value);
+        item.text = wide ? gm_wstr(value) : cp1252_to_utf8(gm_str(value));
     bool ok = (!item.submenu || menus.count(item.submenu)) &&
               insert_item(arg(c, 0), arg(c, 1), flags & 0x400, item);
     set_eax(c, ok);
+}
+void insert_menu(X86 *c) {
+    insert_menu_named(c, true);
+}
+// AppendMenuA(menu, flags, id, item): InsertMenuA at the end, by position.
+void append_menu_a(X86 *c) {
+    MenuItem item;
+    uint32_t flags = arg(c, 1), value = arg(c, 3);
+    item.type = flags & 0x6b64;
+    item.state = flags & 0xb;
+    if (flags & 0x10)
+        item.submenu = arg(c, 2);
+    else
+        item.id = arg(c, 2);
+    if (flags & 0x100)
+        item.data = value;
+    else if (flags & 4)
+        item.bitmap = value;
+    else if (!(flags & 0x800))
+        item.text = cp1252_to_utf8(gm_str(value));
+    set_eax(c, (!item.submenu || menus.count(item.submenu)) &&
+                   insert_item(arg(c, 0), 0xffffffffu, true, item));
+}
+void insert_menu_a(X86 *c) {
+    insert_menu_named(c, false);
 }
 // A MENU resource (the standard template, header version 0): items in order,
 // MF_POPUP (0x10) opening a nested list and MF_END (0x80) closing the current
@@ -1117,7 +1341,7 @@ void modify_menu(X86 *c) {
     else if (flags & 4)
         item.bitmap = value;
     else if (!(flags & 0x800))
-        item.text = gm_str(value);
+        item.text = cp1252_to_utf8(gm_str(value));
     // Renaming a popup's title without MF_POPUP keeps its popup, as Windows
     // does: Brain Drain translates its menu titles this way.
     if (!(flags & 0x10) && m->submenu) {
@@ -1680,6 +1904,9 @@ void draw_dialog(uint32_t *argb, int w, int h, int32_t origin_x, int32_t origin_
         }
     }
 }
+bool modal_overlay_shown() {
+    return box.shown || dlg.shown;
+}
 bool dialog_set_text(uint32_t hwnd, uint32_t id, const std::string &text) {
     if (!dlg.shown || hwnd != dlg.hwnd)
         return false;
@@ -1690,12 +1917,31 @@ bool dialog_set_text(uint32_t hwnd, uint32_t id, const std::string &text) {
         main->surface.dirty = true;
     return true;
 }
+void dialog_from_template(X86 *c, uint32_t t, uint32_t size, uint32_t proc, uint32_t param);
 void dialog_box(X86 *c) {
-    uint32_t name = arg(c, 1), proc = arg(c, 3), param = arg(c, 4), size = 0, entry = 0, t = 0;
+    uint32_t name = arg(c, 1), size = 0, entry = 0, t = 0;
     if (name <= 0xffff && (entry = resource_find(5, name)))
         t = resource_data(entry, &size);
-    if (!t || dlg.shown || !g_message_waiter || rd16(t + 2) == 0xffff /* DLGTEMPLATEEX */) {
-        LOGW("DialogBoxParamA(%u): not shown (no template, a nested or extended dialog, or no host); IDOK", name);
+    if (!t) {
+        LOGW("DialogBoxParamA(%u): no such dialog template; IDOK", name);
+        set_eax(c, 1);
+        return;
+    }
+    dialog_from_template(c, t, size, arg(c, 3), arg(c, 4));
+}
+// DialogBoxIndirectParamA(instance, template, parent, proc, param): the
+// template is in memory, so its size is only bounded by the guest's memory.
+void dialog_box_indirect(X86 *c) {
+    uint32_t t = arg(c, 1);
+    if (!t || !gm_valid(t, 18)) {
+        set_eax(c, 0xffffffffu);
+        return;
+    }
+    dialog_from_template(c, t, 0x10000, arg(c, 3), arg(c, 4));
+}
+void dialog_from_template(X86 *c, uint32_t t, uint32_t size, uint32_t proc, uint32_t param) {
+    if (dlg.shown || !g_message_waiter || rd16(t + 2) == 0xffff /* DLGTEMPLATEEX */) {
+        LOGW("DialogBox: not shown (a nested or extended dialog, or no host); IDOK");
         set_eax(c, 1);
         return;
     }
@@ -1905,6 +2151,56 @@ void create_accelerator(X86 *c) {
     uint32_t h = next_accelerator++;
     accelerators[h] = std::vector<uint8_t>(g_mem + p, g_mem + p + n * 6);
     set_eax(c, h);
+}
+// LoadAcceleratorsA(instance, name): an RT_ACCELERATOR resource (8-byte
+// entries: flags, key, command, padding; 0x80 marks the last) kept as the
+// 6-byte ACCEL entries CreateAcceleratorTable takes. A missing resource still
+// gets a handle, to an empty table (Incoming loads one it does not ship).
+void load_accelerators(X86 *c) {
+    uint32_t entry = resource_find(9, arg(c, 1), nullptr, true), size = 0, data = 0;
+    if (entry)
+        data = resource_data(entry, &size);
+    std::vector<uint8_t> table;
+    for (uint32_t p = data; data && p + 8 <= data + size; p += 8) {
+        uint16_t flags = rd16(p), vk = rd16(p + 2), cmd = rd16(p + 4);
+        table.insert(table.end(), {uint8_t(flags & 0x7f), 0, uint8_t(vk), uint8_t(vk >> 8),
+                                   uint8_t(cmd), uint8_t(cmd >> 8)});
+        if (flags & 0x80)
+            break;
+    }
+    uint32_t h = next_accelerator++;
+    accelerators[h] = std::move(table);
+    set_eax(c, h);
+}
+// TranslateAcceleratorA(window, table, message): a key-down (FVIRTKEY entries,
+// with FSHIFT 4, FCONTROL 8 and FALT 0x10 matching the modifiers held) or a
+// character (the others) that the table names becomes WM_COMMAND
+// (command, 1) to the window, and the caller does not dispatch it.
+void translate_accelerator(X86 *c) {
+    uint32_t hwnd = arg(c, 0), m = arg(c, 2);
+    auto it = accelerators.find(arg(c, 1));
+    set_eax(c, 0);
+    if (it == accelerators.end() || !m || !gm_valid(m, 16))
+        return;
+    uint32_t message = rd32(m + 4), wparam = rd32(m + 8);
+    bool keydown = message == 0x0100 || message == 0x0104,
+         character = message == 0x0102 || message == 0x0106;
+    if (!keydown && !character)
+        return;
+    uint8_t held =
+        (g_key_state[0x10] ? 4 : 0) | (g_key_state[0x11] ? 8 : 0) | (g_key_state[0x12] ? 0x10 : 0);
+    const auto &t = it->second;
+    for (size_t i = 0; i + 6 <= t.size(); i += 6) {
+        uint8_t flags = t[i];
+        uint16_t key = uint16_t(t[i + 2] | t[i + 3] << 8), cmd = uint16_t(t[i + 4] | t[i + 5] << 8);
+        bool match = (flags & 1) ? keydown && key == (wparam & 0xffff) && (flags & 0x1c) == held
+                                 : character && key == (wparam & 0xffff);
+        if (match) {
+            deliver_message(c, hwnd, 0x0111, uint32_t(cmd) | 0x10000u, 0, false);
+            set_eax(c, 1);
+            return;
+        }
+    }
 }
 void destroy_accelerator(X86 *c) {
     set_eax(c, accelerators.erase(arg(c, 0)) != 0);
@@ -2144,6 +2440,9 @@ const ImportShim shims[] = {
     U("GetPropW", 2, get_prop),
     U("SetPropW", 3, set_prop),
     U("RemovePropW", 2, remove_prop),
+    U("GetPropA", 2, get_prop_a),
+    U("SetPropA", 3, set_prop_a),
+    U("RemovePropA", 2, remove_prop_a),
     U("SetParent", 2, set_parent),
     U("GetParent", 1, get_parent),
     U("IsChild", 2, child_of),
@@ -2171,6 +2470,9 @@ const ImportShim shims[] = {
     U("SetCapture", 1, set_capture),
     U("ReleaseCapture", 0, release_capture),
     U("WindowFromPoint", 2, window_at_point),
+    U("ChildWindowFromPoint", 3, child_at_point),
+    U("GetDialogBaseUnits", 0, dialog_base_units),
+    U("DialogBoxIndirectParamA", 5, dialog_box_indirect),
     U("MonitorFromWindow", 2, monitor_window),
     U("MonitorFromPoint", 3, monitor_point),
     U("MonitorFromRect", 2, monitor_rect),
@@ -2183,6 +2485,14 @@ const ImportShim shims[] = {
     U("ScrollWindow", 5, scroll_window),
     U("MapWindowPoints", 4, map_points),
     U("IntersectRect", 3, intersect_rect),
+    U("PtInRect", 3, point_in_rect),
+    U("OffsetRect", 3, offset_rect),
+    U("InflateRect", 3, inflate_rect),
+    U("IsRectEmpty", 1, rect_empty),
+    U("EqualRect", 2, equal_rect),
+    U("GetWindowRgn", 2, zero),
+    U("WinHelpA", 4, yes),
+    U("WaitForInputIdle", 2, zero),
     U("GetCursor", 0, get_cursor),
     U("GetMessageExtraInfo", 0, zero),
     U("GetKeyboardState", 1, keyboard_state),
@@ -2197,7 +2507,20 @@ const ImportShim shims[] = {
     U("GetLastActivePopup", 1, last_popup),
     U("MessageBeep", 1, yes),
     U("GetDlgCtrlID", 1, ctrl_id),
-    U("GetDlgItem", 2, dlg_item),
+    U("GetDlgItem", 2, get_dialog_item),
+    U("SendDlgItemMessageA", 5, send_dialog_item),
+    U("GetWindowTextLengthA", 1, window_text_length),
+    U("GetClassNameA", 3, class_name_a),
+    U("CopyRect", 2, copy_rect),
+    U("SetRectEmpty", 1, set_rect_empty),
+    U("AppendMenuA", 4, append_menu_a),
+    U("LoadAcceleratorsA", 2, load_accelerators),
+    U("TranslateAcceleratorA", 3, translate_accelerator),
+    U("BringWindowToTop", 1, yes),
+    U("LockWindowUpdate", 1, yes),
+    U("SetMessageQueue", 1, yes),
+    U("SetMenuItemBitmaps", 5, yes),
+    U("GetMenuCheckMarkDimensions", 0, check_mark_size),
     U("TranslateMDISysAccel", 2, zero),
     U("ShowCaret", 1, yes),
     U("HideCaret", 1, yes),
@@ -2223,10 +2546,13 @@ const ImportShim shims[] = {
     U("TrackPopupMenu", 7, zero),
     U("EndMenu", 0, yes),
     U("GetMenuStringW", 5, menu_string),
+    U("GetMenuStringA", 5, menu_string_a),
     U("GetMenuItemInfoW", 4, get_menu_info),
     U("SetMenuItemInfoW", 4, set_menu_info),
     U("InsertMenuW", 5, insert_menu),
+    U("InsertMenuA", 5, insert_menu_a),
     U("InsertMenuItemW", 4, insert_menu_info),
+    U("InsertMenuItemA", 4, insert_menu_info_a),
     U("GetScrollPos", 2, win32_get_scroll_pos),
     U("SetScrollPos", 4, win32_set_scroll_pos),
     U("GetScrollRange", 4, win32_get_scroll_range),
@@ -2245,6 +2571,7 @@ const ImportShim shims[] = {
     U("RegisterWindowMessageW", 1, register_message),
     U("RegisterWindowMessageA", 1, register_message_a),
     U("SetWindowsHookExW", 4, set_hook),
+    U("SetWindowsHookExA", 4, set_hook),
     U("UnhookWindowsHookEx", 1, unhook),
     U("CallNextHookEx", 4, zero),
     U("CreateAcceleratorTableW", 2, create_accelerator),
@@ -2265,6 +2592,31 @@ const ImportShim shims[] = {
 #undef U
 };
 } // namespace
+// The newest hook first, as Windows chains them; each is
+// CBTProc(HCBT_CREATEWND (3), window, &CBT_CREATEWND{createstruct, after}).
+bool user32::cbt_create_refused(X86 *c, uint32_t hwnd, uint32_t createstruct) {
+    std::vector<uint32_t> procs;
+    for (auto it = hooks.rbegin(); it != hooks.rend(); ++it)
+        if (it->second.kind == 5) // WH_CBT
+            procs.push_back(it->second.proc);
+    if (procs.empty())
+        return false;
+    uint32_t info = heap_alloc(8, true);
+    if (!info)
+        return false;
+    wr32(info, createstruct);
+    bool refused = false;
+    for (uint32_t proc : procs)
+        if (guest_call(c, proc, (const uint32_t[]){3, hwnd, info}, 3) != 0) {
+            refused = true;
+            break;
+        }
+    heap_free(info);
+    return refused;
+}
+bool user32::any_brush_color(uint32_t brush, uint32_t *pixel) {
+    return brush_color(brush, pixel);
+}
 void user32_vcl_register() {
     imports_register(shims, sizeof(shims) / sizeof(shims[0]));
 }
@@ -2327,10 +2679,16 @@ void host_post_mouse_message(uint32_t msg, uint32_t mk, int32_t x, int32_t y) {
 void host_post_client_mouse_message(uint32_t hwnd, uint32_t msg, uint32_t mk, int32_t x,
                                     int32_t y) {
     int32_t origin_x = 0, origin_y = 0;
-    user32::client_origin(hwnd, &origin_x, &origin_y);
-    // The host's position is in the picture it shows, which starts at the
-    // window's menu bar when it has one, not below it.
-    origin_y -= user32::menu_bar_height(user32::find_window(hwnd));
+    // A first window with no area is a framework's hidden helper (the VCL's
+    // TApplication window, 0x0 at the screen's centre), not the picture the
+    // host shows: that is the whole screen, so the point is already a screen one.
+    const user32::Window *w = user32::find_window(hwnd);
+    if (w && w->w > 0 && w->h > 0) {
+        user32::client_origin(hwnd, &origin_x, &origin_y);
+        // The host's position is in the picture it shows, which starts at the
+        // window's menu bar when it has one, not below it.
+        origin_y -= user32::menu_bar_height(w);
+    }
     host_post_mouse_message(msg, mk, int32_t(uint32_t(x) + uint32_t(origin_x)),
                             int32_t(uint32_t(y) + uint32_t(origin_y)));
 }
