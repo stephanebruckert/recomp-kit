@@ -7,17 +7,13 @@
   also through GOG's renamed WinMM `WIN32.dll`; complex mipmap textures get
   their levels and textures report video memory; the 3D listener comes from
   the `DSBCAPS_CTRL3D` primary buffer; `[direct3d] flip_waits_for_refresh`
-  locks primary flips to the display for a game with no frame limiter; the
-  translator takes RDPMC, FEMMS and 3DNow! PREFETCH; lstrcmp(i)A,
-  FindResourceA, GlobalHandle, accelerators and DirectPlay's lobby answer.
-  RDTSC now runs at 1 GHz on the microsecond clock: Incoming times it against
-  QueryPerformanceCounter over 100 us, measured 133 MHz on the old
-  millisecond counter and ran its frame-scaled game 7.5 times too fast.
+  locks primary flips to the display for a game with no frame limiter;
+  lstrcmp(i)A, FindResourceA, GlobalHandle, accelerators and DirectPlay's
+  lobby answer.
 - FFmpeg decodes MPEG-1/2 video and MP2 in MPEG program streams, so DirectX
   Media films in .mpg play (Mission Nutrition's logos and intro).
-- Borland C++ programs (Creep): the translator handles `ENTER` (a frame with
-  no nesting level). A 256-colour system palette: the twenty static colours,
-  and the middle of the last realized palette, which
+- Borland C++ programs (Creep): a 256-colour system palette: the twenty
+  static colours, and the middle of the last realized palette, which
   `GetSystemPaletteEntries` reads back (an 8-bit DIB's identity palette was
   all black). `MoveWindow`, `ChildWindowFromPoint`, `GetDialogBaseUnits`,
   `DialogBoxIndirectParamA`, `GetWindowsDirectoryA`, `joyGetNumDevs`.
@@ -77,8 +73,7 @@
   `EnumFontsA`, `AddFontResourceA`/`RemoveFontResourceA`, `FindResourceA`,
   `GlobalHandle`, `SysStringLen`, `VariantChangeTypeEx`,
   `ImageList_AddMasked`, and `sndPlaySoundA`/`PlaySoundA` playing a .wav file.
-- The translator pops segment registers (`POP ES` and the like: 4 bytes,
-  nothing loaded). SHLWAPI's `SHGetValueA`/`SHSetValueA` and path helpers
+- SHLWAPI's `SHGetValueA`/`SHSetValueA` and path helpers
   (`PathFileExistsA`, `PathRemoveArgsA`, `PathRemoveFileSpecA`,
   `PathUnquoteSpacesA`, `PathRemoveExtensionA`), `DirectSoundEnumerateA`,
   `RegisterWindowMessageA`, `GetProcessVersion`, `lstrcpynA`, `CharUpperA`.
@@ -97,8 +92,7 @@
   the drive first, then the install, and a file only other discs hold puts one
   of them in the drive (the one sharing the most names with the disc already
   in, for a course split over two discs).
-- Windows 3.1-era GDI games (Adi 4): the translator handles the 16-bit
-  `PUSHA`/`POPA` (66 60, 66 61); `_lopen`, `_lcreat`, `_lread`, `_lwrite`,
+- Windows 3.1-era GDI games (Adi 4): `_lopen`, `_lcreat`, `_lread`, `_lwrite`,
   `_llseek` and `_lclose` hand out HFILEs that fit a 16-bit variable;
   `GetPrivateProfileStringA`, `WritePrivateProfileStringA`,
   `GetPrivateProfileIntA`, `GlobalAddAtomA`, `GlobalFindAtomA`, `GlobalSize`,
@@ -130,6 +124,12 @@
   metadata: with `-noanalysis` Ghidra found no functions and the export of
   such a game failed. Smoke scripts can press every letter key, and the
   game-backed `runtime_tests` checks pass again against a real image.
+- Translator: `ENTER` (Borland C++'s frames), `PUSHA`/`POPA` with the
+  operand-size prefix, `POP` of a segment register (a 32-bit slot, nothing
+  loaded), `RDPMC`, `FEMMS` and 3DNow! `PREFETCH`. `RDTSC` runs at 1 GHz on
+  the microsecond clock: a game that timed it against
+  `QueryPerformanceCounter` over 100 us measured 133 MHz on the millisecond
+  counter and ran 7.5 times too fast.
 - Presenter: `host_present_display_sync` (runtime/display_seam.h) reports, where
   the display itself drives the presenter (a browser's animation frame), the
   measured refresh period and how long the newest frame waited for the refresh
