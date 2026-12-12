@@ -141,7 +141,9 @@ addToLibrary({
         await out.close();
         await part.move(name);
         onDisk.add(name);
-        stats.filled += bytes.length;
+        // Only the chunks the background fill counts towards its total: an
+        // on-demand folder's files, fetched as the game opens them, are not.
+        if (!fillChunks || fillChunks.has(name)) stats.filled += bytes.length;
       } catch (error) {
         if (error && error.name === 'QuotaExceededError') {
           diskWritable = false;
@@ -415,6 +417,7 @@ addToLibrary({
     // streams from is then completed early), then everything else from the
     // smallest up, so large movies and music arrive last.
     const touched = new Set();
+    let fillChunks = null; // chunk names the fill's total counts
     async function fill() {
       if (!disk || !manifest) return;
       const onDemand = path => manifest.onDemand.some(folder => path.toLowerCase().startsWith(folder));
@@ -429,12 +432,14 @@ addToLibrary({
       } catch {}
       const files = new Map();
       let filled = 0, total = 0;
+      fillChunks = new Set();
       for (const [path, size] of filling) {
         const step = span(size), count = Math.max(1, Math.ceil(size / step));
         files.set(path, { path, size, count, cursor: 0 });
         for (let index = 0; index < count; ++index) {
           const bytes = Math.min(size, (index + 1) * step) - index * step;
           total += bytes;
+          fillChunks.add(chunkName(path, index));
           if (onDisk.has(chunkName(path, index))) filled += bytes;
         }
       }
@@ -451,9 +456,7 @@ addToLibrary({
         }
         return -1;
       };
-      const later = [];  // chunks whose download a guest read preempted
       const pick = () => {
-        if (later.length) return later.shift();
         for (const path of touched) {
           const file = files.get(path);
           const index = file ? missing(file) : -1;
@@ -472,7 +475,6 @@ addToLibrary({
           try {
             await chunk({ url, path: file.path, size: file.size }, index, 2);
           } catch (error) {
-            if (error.preempted) { later.push(work); continue; }
             console.warn('[stream] background download skipped', file.path, error.message || error.status);
           }
         }
@@ -494,6 +496,8 @@ addToLibrary({
       const message = {
         filled: stats.filled, total: stats.fillTotal, network: stats.networkBytes,
         cached: !!disk, retries: stats.retries,
+        // Folders left to load as the game opens them: the total leaves them out.
+        onDemand: manifest && manifest.onDemand ? manifest.onDemand.length : 0,
       };
       if (channel) channel.postMessage(message);
       console.log(`[stream] ${(stats.filled / 1048576).toFixed(0)}/${(stats.fillTotal / 1048576).toFixed(0)} MiB kept locally; ` +

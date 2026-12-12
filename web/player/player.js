@@ -3,9 +3,11 @@ import { selectSource } from "./source.mjs?v=__RECOMP_BUILD__";
 "use strict";
 const statusEl = document.getElementById("status");
 const canvas = document.getElementById("canvas");
+// A single game served at the site's root has no launcher above it.
+const atRoot = location.pathname.split("/").filter((p) => p && !p.includes(".")).length === 0;
 function status(text, back) {
   statusEl.textContent = text;
-  if (back) {
+  if (back && !atRoot) {
     const a = document.createElement("a");
     a.href = "../";
     a.textContent = "\nBack to the launcher";
@@ -19,7 +21,8 @@ function record(text, warning) {
   log.push(text);
   if (log.length > 2000) log.shift();
   if (text.startsWith("[stream] failed:"))
-    status("The hosted game files could not be loaded. Return to the launcher and retry or import your copy.", true);
+    status("The hosted game files could not be loaded. " +
+      (atRoot ? "Reload the page to retry." : "Return to the launcher and retry or import your copy."), true);
   (warning ? console.warn : console.log)(text);
 }
 
@@ -123,6 +126,10 @@ async function start() {
         return;
       }
       if (code === 0) {
+        if (atRoot) {
+          status("The game has quit. Reload the page to play again.");
+          return;
+        }
         status("The game has quit. Returning to the launcher…");
         location.assign("../");
         return;
@@ -169,10 +176,12 @@ if (typeof BroadcastChannel === "function") {
   const label = document.getElementById("stream-label");
   const fill = document.getElementById("stream-fill");
   const mb = (b) => (b / 1048576).toFixed(0);
-  let last = null, waiting = false, waitRate = 0, rate = 0, prev = null, hideTimer = 0;
+  let last = null, waiting = false, waitRate = 0, rate = 0, prev = null, hideTimer = 0, announced = false;
   const render = () => {
     if (!last || !last.total) return;
     const done = last.filled >= last.total;
+    // Complete: said once, then the reports that keep coming stay quiet.
+    if (done && announced) return;
     const pct = Math.min(100, Math.floor(100 * last.filled / last.total));
     box.hidden = false;
     box.classList.toggle("done", done);
@@ -180,11 +189,16 @@ if (typeof BroadcastChannel === "function") {
     fill.style.width = `${pct}%`;
     const speed = waiting ? waitRate : rate;
     label.textContent = done
-      ? `Game saved to this browser (${mb(last.total)} MB): plays offline`
+      ? last.onDemand
+        ? `Game saved to this browser (${mb(last.total)} MB); some parts still load as they are played`
+        : `Game saved to this browser (${mb(last.total)} MB): plays offline`
       : `${waiting ? "Loading game data" : "Downloading the game"}: ${pct}% · ` +
         `${mb(last.filled)} / ${mb(last.total)} MB` + (speed > 0 ? ` · ${(speed / 1e6).toFixed(1)} MB/s` : "");
     clearTimeout(hideTimer);
-    if (done) hideTimer = setTimeout(() => { box.hidden = true; }, 4000);
+    if (done) {
+      announced = true;
+      hideTimer = setTimeout(() => { box.hidden = true; }, 4000);
+    }
   };
   new BroadcastChannel("recomp-stream").onmessage = ({ data }) => {
     if (!data) return;

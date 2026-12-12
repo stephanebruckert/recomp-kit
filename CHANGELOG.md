@@ -92,10 +92,6 @@
   class's (`LoadMenuA` takes names too); a child window no longer takes the
   keyboard or activation by being created; `mciSendStringA` answers with no
   device.
-- Web streaming: `[web] on_demand` names folders of the install the background
-  download skips (`on-demand.txt` beside the manifest); the game still reads
-  them, fetched as it opens them and kept. Adi 4's subject discs: 4.4 GB
-  fetched disc by disc instead of before play.
 - `[setup] discs`: a game on several discs keeps each disc's contents in a
   folder inside the install. A path on a `cd_drives` letter reads the disc in
   the drive first, then the install, and a file only other discs hold puts one
@@ -115,13 +111,21 @@
   `waveOutGetDevCapsA`. The smoke host counts ring writes towards its loudest
   sample.
 - Coktel's `LoadServ.dll` (Adi 4's Internet classroom) answers with no network.
-
 - Legacy Direct3D replay is faster: a CPU step copies covered runs whole when
   its format matches the target's, the nearest-colour table is rebuilt only
   when the palette changes (a menu replaying a CPU step per glyph took about a
   second a replay), and a checkpoint is restored by rows at equal size and
   through a precomputed column table when sampled down. The average cost of
   a 3D read-back is logged once.
+- Browser: FFmpeg in the web build, so films and compressed audio play there;
+  WebGPU calls that return nothing are queued and sent to the main thread
+  together; a CPU write covering a whole rectangle is uploaded as one block
+  (a track change had taken up to 11 s), and import calls or 3D read-backs
+  over 250 ms are logged by name. Streaming: a progress bar for the
+  download, the background fill running beside the game's own reads,
+  `[web] on_demand` folders fetched only when the game opens them, an
+  installation staged as APFS clones on macOS, other games' caches kept,
+  and a site with a single game opening it at its root.
 - Presenter: `host_present_display_sync` (runtime/display_seam.h) reports, where
   the display itself drives the presenter (a browser's animation frame), the
   measured refresh period and how long the newest frame waited for the refresh
