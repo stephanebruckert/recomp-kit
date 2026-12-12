@@ -13379,6 +13379,9 @@ static void test_avi_asset(const char *path) {
 // decodes to centred signed samples rather than to silence.
 static void test_media_u8_wav() {
 #ifdef RECOMP_HAVE_FFMPEG
+    // dx_tests may run from an empty folder (CI's Windows step does).
+    os_mkdir("build");
+    os_mkdir("build/recomp");
     const char *path = "build/recomp/u8-test.wav";
     const uint8_t pcm[] = {128, 255, 0, 192, 64, 128, 128, 128};
     std::vector<uint8_t> f;
@@ -13452,6 +13455,7 @@ static void test_mci_device() {
     char cwd[4096] = ".";
     os_getcwd(cwd, sizeof cwd);
     std::string dir = std::string(cwd) + "/build";
+    os_mkdir(dir.c_str());
     win32_init(dir);
     std::string host = dir + "/undecodable-film.avi";
     if (FILE *f = fopen(host.c_str(), "wb")) {
