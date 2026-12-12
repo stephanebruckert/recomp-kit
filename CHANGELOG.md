@@ -130,6 +130,12 @@
   the microsecond clock: a game that timed it against
   `QueryPerformanceCounter` over 100 us measured 133 MHz on the millisecond
   counter and ran 7.5 times too fast.
+- New `game.toml` settings: `[registry]` values an installer would have
+  written, read back by `RegQueryValueEx` as if they were there;
+  `[settings] wide_view`, the wide view a new profile starts with (off for a
+  game that draws whole screens on the CPU at 4:3); and `[setup] guest_args`,
+  the switches a game is always launched with, which `RECOMP_GUEST_ARGS`
+  overrides.
 - Presenter: `host_present_display_sync` (runtime/display_seam.h) reports, where
   the display itself drives the presenter (a browser's animation frame), the
   measured refresh period and how long the newest frame waited for the refresh
