@@ -22,6 +22,7 @@
 #include "../runtime/imports.h"
 #include "../runtime/win32.h"
 
+#include <chrono>
 #include <stdlib.h>
 #include <string.h>
 #include <algorithm>
@@ -1711,6 +1712,15 @@ uint32_t host_frame_first_hud_seq(HostFrameHandle f) {
     auto it = frames().find(f.id);
     return it == frames().end() ? 0xffffffffu : it->second.first_hud_seq;
 }
+uint32_t host_frame_last_draw_seq(HostFrameHandle f) {
+    auto it = frames().find(f.id);
+    if (it == frames().end())
+        return 0;
+    uint32_t last = 0;
+    for (const auto *d : it->second.draws)
+        last = std::max(last, d->seq);
+    return last;
+}
 int host_frame_had_draws(HostFrameHandle f) {
     auto it = frames().find(f.id);
     return it == frames().end() ? 0 : (it->second.had_draws ? 1 : 0);
@@ -3062,6 +3072,28 @@ void Surface_EnumAttachedSurfaces(X86 *c) {
 
 DX_STUB(Surface_EnumOverlayZOrders, DDERR_NOTAOVERLAYSURFACE)
 
+// [system] flip_hz: the wait DDFLIP_WAIT made for the vertical blank. A game
+// that counts frames for anything (TOCA 2's menu repeat) runs at the rate it
+// was made for instead of as fast as the host presents. The ticks are on a
+// fixed grid, so a late frame catches up instead of pushing every later one.
+void flip_wait() {
+    if (!RECOMP_FLIP_HZ)
+        return;
+    using clock = std::chrono::steady_clock;
+    static clock::time_point next;
+    const clock::duration period =
+        std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(1.0 / RECOMP_FLIP_HZ));
+    const clock::time_point now = clock::now();
+    if (next.time_since_epoch().count() == 0 || now - next > 4 * period)
+        next = now; // the first flip, or a long stall: start the grid again
+    next += period;
+    if (next > now) {
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(next - now).count();
+        if (ms > 0)
+            guest_sleep_ms((uint32_t)ms);
+    }
+}
+
 // Rotate the flip chain and present the resulting primary surface. Surface identities
 // and recorded revisions must follow the exchanged storage, not just the COM pointers.
 void Surface_Flip(X86 *c) {
@@ -3123,8 +3155,10 @@ void Surface_Flip(X86 *c) {
     // offscreen flip chain is a private double buffer of the guest's and
     // flipping it says nothing about the screen, so sealing there would split
     // a frame in half.
-    if (s->is_primary)
+    if (s->is_primary) {
         seal_frame("primary flip");
+        flip_wait();
+    }
     com_ret(c, DD_OK);
 }
 
@@ -5064,4 +5098,30 @@ int host_scene_is_offscreen(uint32_t surface) {
         return 0;
     const ComObj *s = com_get(surface);
     return s && s->kind == K_SURFACE && !surface_is_on_screen(s) ? 1 : 0;
+}
+
+// An off-screen plain surface in the display's format, made by the runtime for
+// an object that owns one rather than by a guest CreateSurface call: a
+// DirectDraw media stream's sample. It belongs to `dd` like any other surface
+// and is returned with one reference, the caller's.
+ComObj *ddraw_create_offscreen(ComObj *dd, uint32_t width, uint32_t height) {
+    if (!dd || dd->kind != K_DDRAW || !width || !height)
+        return nullptr;
+    ComObj *s = com_new(K_SURFACE);
+    if (!s)
+        return nullptr;
+    s->caps = DDSCAPS_OFFSCREENPLAIN;
+    s->owner_dd = dd->id;
+    s->width = width;
+    s->height = height;
+    s->bpp = dd->mode_bpp ? dd->mode_bpp : 16;
+    set_rgb_masks(s);
+    if (!surface_alloc_pixels(s)) {
+        com_release(s);
+        return nullptr;
+    }
+    dd->surfaces.push_back(s->id);
+    LOGV("ddraw: the runtime made a %ux%ux%u surface (pitch %u, pixels %08x)", s->width,
+         s->height, s->bpp, s->pitch, s->pixels);
+    return s;
 }

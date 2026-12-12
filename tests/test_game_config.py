@@ -134,6 +134,60 @@ class LoadTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "cd_tracks"):
                     game_config.load(game)
 
+    def test_wide_view_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            stub = (ROOT / "games/stub/game.toml").read_text()
+            (game / "globals.toml").write_text("")
+            (game / "game.toml").write_text(stub)
+            self.assertIn("#define RECOMP_WIDE_VIEW_DEFAULT 1", gen_game_config.render_header(game_config.load(game)))
+            narrow = stub.replace("[settings]\n", "[settings]\nwide_view = false\n") if "[settings]\n" in stub \
+                else stub + "\n[settings]\nwide_view = false\n"
+            (game / "game.toml").write_text(narrow)
+            self.assertIn("#define RECOMP_WIDE_VIEW_DEFAULT 0", gen_game_config.render_header(game_config.load(game)))
+            (game / "game.toml").write_text(narrow.replace("wide_view = false", "wide_view = 0"))
+            with self.assertRaisesRegex(ValueError, "wide_view"):
+                game_config.load(game)
+
+    def test_flip_hz(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            stub = (ROOT / "games/stub/game.toml").read_text()
+            (game / "globals.toml").write_text("")
+            (game / "game.toml").write_text(stub)
+            self.assertIn("#define RECOMP_FLIP_HZ 0u", gen_game_config.render_header(game_config.load(game)))
+            with_system = stub.replace("[system]\n", "[system]\nflip_hz = 60\n") if "[system]\n" in stub \
+                else stub + "\n[system]\nflip_hz = 60\n"
+            (game / "game.toml").write_text(with_system)
+            self.assertIn("#define RECOMP_FLIP_HZ 60u", gen_game_config.render_header(game_config.load(game)))
+            for bad in ("-1", "true", "2000"):
+                (game / "game.toml").write_text(with_system.replace("flip_hz = 60", "flip_hz = " + bad))
+                with self.assertRaisesRegex(ValueError, "flip_hz"):
+                    game_config.load(game)
+
+    def test_registry_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            stub = (ROOT / "games/stub/game.toml").read_text()
+            (game / "globals.toml").write_text("")
+            (game / "game.toml").write_text(stub + '\n[registry."HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Co\\\\Game"]\n'
+                                            'Path = \'C:\\Game\'\nInstall = 3\n')
+            cfg = game_config.load(game)
+            self.assertEqual(cfg["registry"], {"HKEY_LOCAL_MACHINE\\SOFTWARE\\Co\\Game":
+                                               {"Path": "C:\\Game", "Install": 3}})
+            self.assertIn('#define RECOMP_REGISTRY_DEFAULTS {'
+                          '{"HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Co\\\\Game", "Install", 4u, 0, 3u}, '
+                          '{"HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Co\\\\Game", "Path", 1u, "C:\\\\Game", 0u}, '
+                          '{0, 0, 0u, 0, 0u}}', gen_game_config.render_header(cfg))
+            (game / "game.toml").write_text(stub)
+            self.assertIn("#define RECOMP_REGISTRY_DEFAULTS {{0, 0, 0u, 0, 0u}}",
+                          gen_game_config.render_header(game_config.load(game)))
+            for bad in ('[registry."SOFTWARE\\\\Co"]\nA = 1\n', '[registry."HKEY_USERS"]\nA = true\n',
+                        '[registry."HKEY_USERS"]\nA = -1\n', '[registry]\nA = 1\n'):
+                (game / "game.toml").write_text(stub + "\n" + bad)
+                with self.assertRaisesRegex(ValueError, "registry"):
+                    game_config.load(game)
+
     def test_windows_version_defaults_and_optional_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp)
