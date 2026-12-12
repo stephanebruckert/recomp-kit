@@ -146,6 +146,10 @@ void ring_feed(Wave &w) {
             n = 0;
         }
     }
+    if (n) { // a changed run reaching a ring that is not a whole number of blocks
+        host_audio_write(w.channel, now + run, run, n);
+        memcpy(w.ring_shadow.data() + run, now + run, n);
+    }
 }
 void pump(Wave &w) {
     if (w.ring_header) {
@@ -460,6 +464,7 @@ void write_wave(X86 *c) {
     w->buffers.push_back(std::move(b));
     wr32(h + 16, (flags & ~1u) | 0x10);
     pump(*w);
+    deliver(c, arg(c, 0)); // a callback leaves its own EAX behind
     set_eax(c, 0);
     deliver(c, arg(c, 0));
 }
@@ -489,6 +494,7 @@ void reset_wave(X86 *c) {
     set_eax(c, 5);
     if (w) {
         reset(*w);
+        deliver(c, arg(c, 0)); // a callback leaves its own EAX behind
         set_eax(c, 0);
         deliver(c, arg(c, 0));
     }
@@ -546,7 +552,7 @@ void set_volume(X86 *c) {
 void get_volume(X86 *c) {
     auto w = get(arg(c, 0));
     uint32_t out = arg(c, 1);
-    if (!out) {
+    if (!out || !gm_valid(out, 4)) {
         set_eax(c, 11); // MMSYSERR_INVALPARAM
         return;
     }
@@ -598,8 +604,8 @@ std::vector<uint8_t> read_sound(uint32_t name, bool memory) {
     return bytes;
 }
 uint32_t play_sound(uint32_t name, uint32_t flags) {
-    if (g_sound_channel >= 0) {
-        if (flags & 0x10) // SND_NOSTOP
+    if (g_sound_channel >= 0 && host_audio_is_playing(g_sound_channel)) {
+        if (flags & 0x10) // SND_NOSTOP: a sound is still playing
             return 0;
         host_audio_stop(g_sound_channel);
     }

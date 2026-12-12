@@ -5,9 +5,9 @@
 - Incoming (Rage, 1998; GOG's build) plays: MCI `cdaudio` plays the game's
   `[media] cd_tracks` (Ogg here) with TMSF positions, pause and MM_MCINOTIFY,
   also through GOG's renamed WinMM `WIN32.dll`; complex mipmap textures get
-  their levels and textures report video memory; the 3D listener comes from
-  the `DSBCAPS_CTRL3D` primary buffer; `[direct3d] flip_waits_for_refresh`
-  locks primary flips to the display for a game with no frame limiter;
+  their levels and textures report video memory;
+  `[direct3d] flip_waits_for_refresh` locks primary flips to the display for
+  a game with no frame limiter;
   lstrcmp(i)A, FindResourceA, GlobalHandle, accelerators and DirectPlay's
   lobby answer.
 - FFmpeg decodes MPEG-1/2 video and MP2 in MPEG program streams, so DirectX
@@ -72,11 +72,11 @@
   `GetWindowRgn`, `WinHelpA`, `WaitForInputIdle`, `CreateFontIndirectA`,
   `EnumFontsA`, `AddFontResourceA`/`RemoveFontResourceA`, `FindResourceA`,
   `GlobalHandle`, `SysStringLen`, `VariantChangeTypeEx`,
-  `ImageList_AddMasked`, and `sndPlaySoundA`/`PlaySoundA` playing a .wav file.
+  and `ImageList_AddMasked`.
 - SHLWAPI's `SHGetValueA`/`SHSetValueA` and path helpers
   (`PathFileExistsA`, `PathRemoveArgsA`, `PathRemoveFileSpecA`,
-  `PathUnquoteSpacesA`, `PathRemoveExtensionA`), `DirectSoundEnumerateA`,
-  `RegisterWindowMessageA`, `GetProcessVersion`, `lstrcpynA`, `CharUpperA`.
+  `PathUnquoteSpacesA`, `PathRemoveExtensionA`), `RegisterWindowMessageA`,
+  `GetProcessVersion`, `lstrcpynA`, `CharUpperA`.
 - `[children]`: a program a game starts with `WinExec` that is a game of its
   own here (Adi 4's mini-games). In the browser the player opens it over the
   game in a frame on the same launcher, and the game's `GetModuleHandleA` of
@@ -98,12 +98,6 @@
   `GetPrivateProfileIntA`, `GlobalAddAtomA`, `GlobalFindAtomA`, `GlobalSize`,
   `LockFile`/`UnlockFile`, `ChangeDisplaySettingsA`, `CharToOemA`/`OemToCharA`,
   `SetBitmapBits` and Video for Windows' `DrawDib` (over `StretchDIBits`).
-- waveOut: `CALLBACK_FUNCTION` (WOM_OPEN, WOM_DONE, WOM_CLOSE, delivered on the
-  guest thread at the next waveOut call or frame pump), a looping header
-  (`WHDR_BEGINLOOP|WHDR_ENDLOOP`, more than one loop) played as a ring copied
-  again from guest memory at every pump, `waveOutGetVolume` and
-  `waveOutGetDevCapsA`. The smoke host counts ring writes towards its loudest
-  sample.
 - Coktel's `LoadServ.dll` (Adi 4's Internet classroom) answers with no network.
 - Legacy Direct3D replay is faster: a CPU step copies covered runs whole when
   its format matches the target's, the nearest-colour table is rebuilt only
@@ -136,6 +130,17 @@
   game that draws whole screens on the CPU at 4:3); and `[setup] guest_args`,
   the switches a game is always launched with, which `RECOMP_GUEST_ARGS`
   overrides.
+- Audio for late-1990s games: Miles' playback rate on a playing sample and
+  double-buffered samples (`AIL_set_sample_type`, `AIL_load_sample_buffer`,
+  `AIL_sample_buffer_ready`); CD music read from WAV as well as Ogg; QMixer's
+  older `QSWaveMixOpenWave` (resident record or .wav file) and
+  `QSWaveMixIsChannelDone`; DirectSound's 3D listener from a `DSBCAPS_CTRL3D`
+  primary buffer and `DirectSoundEnumerateA`; `waveOut` headers that loop
+  (a counted loop ends, `0xffffffff` plays until reset as a ring the guest
+  may keep rewriting), `CALLBACK_FUNCTION` waves hearing `WOM_DONE`,
+  `waveOutGetVolume` and `waveOutGetDevCapsA`; and `sndPlaySoundA`/
+  `PlaySoundA` from a .wav file or memory. The smoke host counts waveOut ring
+  writes towards its loudest sample.
 - Presenter: `host_present_display_sync` (runtime/display_seam.h) reports, where
   the display itself drives the presenter (a browser's animation frame), the
   measured refresh period and how long the newest frame waited for the refresh
