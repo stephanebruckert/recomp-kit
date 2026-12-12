@@ -97,7 +97,7 @@ int main() {
     CHECK(argv(c, "prog \"a\\\\\" c") == (std::vector<std::string>{"prog", "a\\", "c"}));
     CHECK(argv(c, "") == (std::vector<std::string>{win32_executable_guest_path()}));
     // The bare command line: no [setup] guest_args from the game under test.
-    setenv("RECOMP_GUEST_ARGS", "", 1);
+    os_setenv("RECOMP_GUEST_ARGS", "");
     win32_init_layout("build/Program Files", "Program Files");
     const std::string command = gm_str(call(c, "kernel32.dll", "GetCommandLineA"));
     CHECK(command == '"' + win32_executable_guest_path() + '"');
