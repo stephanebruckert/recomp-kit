@@ -166,6 +166,21 @@ class LoadTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "flip_hz"):
                     game_config.load(game)
 
+    def test_flip_waits_for_refresh(self):
+        # true or false only: a fixed rate in Hz is [system] flip_hz.
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            stub = (ROOT / "games/stub/game.toml").read_text()
+            (game / "globals.toml").write_text("")
+            for value, waits in (("false", 0), ("true", 1)):
+                (game / "game.toml").write_text(stub + "\n[direct3d]\nflip_waits_for_refresh = %s\n" % value)
+                header = gen_game_config.render_header(game_config.load(game))
+                self.assertIn("#define RECOMP_FLIP_WAITS_FOR_REFRESH %d" % waits, header)
+            for bad in ("0", "60", '"true"'):
+                (game / "game.toml").write_text(stub + "\n[direct3d]\nflip_waits_for_refresh = %s\n" % bad)
+                with self.assertRaisesRegex(ValueError, "flip_waits_for_refresh"):
+                    game_config.load(game)
+
     def test_registry_defaults(self):
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp)

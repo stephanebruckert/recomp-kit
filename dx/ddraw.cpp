@@ -4395,10 +4395,17 @@ void create_surface(X86 *c, bool v2_iface) {
     // DDSD_MIPMAPCOUNT the chain runs down to 1x1. Texture Load and the
     // renderer use the top level; the others are memory the game may fill.
     if ((caps & DDSCAPS_MIPMAP) && (caps & DDSCAPS_COMPLEX) && !nback) {
+        uint32_t full = 0; // levels down to 1x1
+        for (uint32_t w = s->width, h = s->height; ++full, w > 1 || h > 1;)
+            w = w > 1 ? w / 2 : 1, h = h > 1 ? h / 2 : 1;
         uint32_t levels = (flags & DDSD_MIPMAPCOUNT) ? rd32(desc + DDSD_OFF_dwMipMapCount) : 0;
+        if (levels > full) { // DirectDraw refuses more levels than the chain has
+            com_release(s);
+            com_ret(c, DDERR_INVALIDPARAMS);
+            return;
+        }
         if (!levels)
-            for (uint32_t w = s->width, h = s->height; ++levels, w > 1 || h > 1;)
-                w = w > 1 ? w / 2 : 1, h = h > 1 ? h / 2 : 1;
+            levels = full;
         s->mip_levels = levels;
         for (uint32_t i = 1; i < levels; ++i) {
             ComObj *m = com_new(K_SURFACE);

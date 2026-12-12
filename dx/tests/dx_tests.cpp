@@ -8548,6 +8548,14 @@ static void test_d3d_vertex_lighting() {
         memcpy(&c2, g_draws[0].vertices.data() + 64 + 16, 4);
         CHECK_EQ(c2, 0xff404040u);
     }
+    // D3DDP_DONOTLIGHT: the vertices go on unlit.
+    g_draws.clear();
+    CHECK_EQ(call_method(dev, 10, {}), D3D_OK_);
+    CHECK_EQ(call_method(dev, 29, {4, 1, v, 3, 0x10}), D3D_OK_);
+    CHECK_EQ(call_method(dev, 11, {}), D3D_OK_);
+    CHECK_EQ(g_draws.size(), 1u);
+    if (!g_draws.empty())
+        CHECK_EQ(g_draws[0].vertex_type, 1u); // D3DVT_VERTEX
 }
 
 static void test_d3d5_execute_buffer() {
@@ -8669,6 +8677,50 @@ static void test_d3d5_execute_buffer() {
         CHECK_EQ(d.vertex_count, 3u);
         CHECK(d.indices == std::vector<uint16_t>({0, 1, 2}));
     }
+
+    // A program of one PROCESSVERTICES COPY into slots 0-2, then `body`.
+    auto run = [&](auto body) {
+        g_draws.clear();
+        CHECK_EQ(call_method(eb, 4, {desc}), D3D_OK_);
+        ip = buf + 96;
+        ins(9, 16, 1);
+        wr32(ip, 2);
+        wr16(ip + 4, 0);
+        wr16(ip + 6, 0);
+        wr32(ip + 8, 3);
+        wr32(ip + 12, 0);
+        ip += 16;
+        body();
+        CHECK_EQ(call_method(eb, 5, {}), D3D_OK_);
+        wr32(data + 16, ip - (buf + 96));
+        CHECK_EQ(call_method(eb, 6, {data}), D3D_OK_);
+        CHECK_EQ(call_method(dev, 19, {}), D3D_OK_);
+        CHECK_EQ(call_method(dev, 8, {eb, vp, 1}), D3D_OK_);
+        CHECK_EQ(call_method(dev, 20, {}), D3D_OK_);
+    };
+    auto triangle = [&](uint8_t size) {
+        ins(3, size, 1);
+        wr16(ip, 0);
+        wr16(ip + 2, 1);
+        wr16(ip + 4, 2);
+        wr16(ip + 6, 0);
+        ip += 8;
+    };
+    // A branch whose offset would land before itself ends execution: the
+    // triangle is drawn once.
+    run([&] {
+        triangle(8);
+        ins(12, 16, 1); // BRANCHFORWARD, always taken
+        wr32(ip, 0);
+        wr32(ip + 4, 0);
+        wr32(ip + 8, 0);
+        wr32(ip + 12, 0u - 12u); // back to the triangle
+        ip += 16;
+    });
+    CHECK_EQ(g_draws.size(), 1u);
+    // A triangle record declared 4 bytes long, shorter than D3DTRIANGLE: no draw.
+    run([&] { triangle(4); });
+    CHECK_EQ(g_draws.size(), 0u);
     call_method(eb, 2, {});
     call_method(vp, 2, {});
     call_method(dev, 2, {});
@@ -13543,7 +13595,7 @@ static void test_mipmap_chain() {
     call_method(dd, DD_SetCooperativeLevel, {0x1234, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN});
     call_method(dd, DD_SetDisplayMode, {640, 480, 16});
     const uint32_t caps = DDSCAPS_COMPLEX | DDSCAPS_TEXTURE | DDSCAPS_MIPMAP;
-    for (uint32_t count : {3u, 0u}) {
+    for (uint32_t count : {3u, 0u, 8u}) {
         uint32_t desc = sc(0x200);
         gm_zero(desc, DDSD_SIZE);
         wr32(desc + DDSD_OFF_dwSize, DDSD_SIZE);
@@ -13560,6 +13612,10 @@ static void test_mipmap_chain() {
         wr32(pf + DDPF_OFF_dwRBitMask, 0xf800);
         wr32(pf + DDPF_OFF_dwGBitMask, 0x07e0);
         wr32(pf + DDPF_OFF_dwBBitMask, 0x001f);
+        if (count == 8) { // 64x32 has seven levels down to 1x1
+            CHECK_EQ(call_method(dd, DD_CreateSurface, {desc, sc(0x10), 0}), DDERR_INVALIDPARAMS);
+            continue;
+        }
         CHECK_EQ(call_method(dd, DD_CreateSurface, {desc, sc(0x10), 0}), DD_OK);
         uint32_t top = rd32(sc(0x10));
         CHECK(top != 0);

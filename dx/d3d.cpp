@@ -626,7 +626,6 @@ bool draw_inside(const HostD3DDrawSnapshot *d, int32_t x0, int32_t y0, int32_t x
     return true;
 }
 
-// The one path every draw takes. `vertices` and `indices` are guest addresses.
 // Direct3D lighting for D3DVT_VERTEX, done here so the renderer receives
 // D3DVT_LVERTEX with the lit colour: the current material (D3DLIGHTSTATE_
 // MATERIAL), the ambient light state and the current viewport's lights, with
@@ -753,8 +752,10 @@ static bool light_vertices(const ComObj *dev, uint8_t *verts, uint32_t count) {
     return true;
 }
 
+// The one path every draw takes. `vertices` and `indices` are guest addresses;
+// `flags` are DrawPrimitive's D3DDP_ flags.
 void submit(X86 *c, ComObj *dev, uint32_t prim, uint32_t vtype, uint32_t vertices, uint32_t vcount,
-            uint32_t indices, uint32_t icount) {
+            uint32_t indices, uint32_t icount, uint32_t flags = 0) {
     uint32_t stride = d3d_vertex_stride(vtype);
     if (!stride) {
         log_once("d3d.vtype",
@@ -811,7 +812,9 @@ void submit(X86 *c, ComObj *dev, uint32_t prim, uint32_t vtype, uint32_t vertice
     if (!d->vertices)
         return;
     memcpy((void *)d->vertices, gm_ptr(vertices), (size_t)vcount * stride);
-    if (vtype == D3DVT_VERTEX && light_vertices(dev, (uint8_t *)d->vertices, vcount))
+    constexpr uint32_t D3DDP_DONOTLIGHT = 0x10;
+    if (vtype == D3DVT_VERTEX && !(flags & D3DDP_DONOTLIGHT) &&
+        light_vertices(dev, (uint8_t *)d->vertices, vcount))
         d->fvf = D3DVT_LVERTEX;
     if (indices && icount) {
         void *ip = ddraw_frame_alloc(icount * 2u, 2);
@@ -2062,7 +2065,7 @@ void Device_DrawPrimitive(X86 *c) {
         com_ret(c, DDERR_UNSUPPORTED);
         return;
     }
-    submit(c, dev, arg(c, 1), type, arg(c, 3), arg(c, 4), 0, 0);
+    submit(c, dev, arg(c, 1), type, arg(c, 3), arg(c, 4), 0, 0, arg(c, 5));
     com_ret(c, D3D_OK_);
 }
 
@@ -2077,7 +2080,7 @@ void Device_DrawIndexedPrimitive(X86 *c) {
         com_ret(c, DDERR_UNSUPPORTED);
         return;
     }
-    submit(c, dev, arg(c, 1), type, arg(c, 3), arg(c, 4), arg(c, 5), arg(c, 6));
+    submit(c, dev, arg(c, 1), type, arg(c, 3), arg(c, 4), arg(c, 5), arg(c, 6), arg(c, 7));
     com_ret(c, D3D_OK_);
 }
 
@@ -2483,6 +2486,16 @@ void Device1_Execute(X86 *c) {
             log_once("d3d.eb.trunc", "d3d: execute-buffer instruction %u runs past the buffer", op);
             break;
         }
+        // The bytes each opcode reads from one record (D3DTRIANGLE, D3DMATRIXLOAD,
+        // D3DSTATE, D3DPROCESSVERTICES, D3DBRANCH, ...): a record declared
+        // shorter would have it read the next one, or past the buffer.
+        static const uint8_t record_bytes[15] = {0, 0, 4, 8, 8, 12, 8, 8, 8, 16, 8, 0, 16, 0, 0};
+        if (count && op < 15 && bsize < record_bytes[op]) {
+            log_once("d3d.eb.short",
+                     "d3d: execute-buffer opcode %u has %u-byte records; execution stops", op,
+                     bsize);
+            break;
+        }
         switch (op) {
         case 1:  // D3DOP_POINT
         case 13: // D3DOP_SPAN
@@ -2602,8 +2615,10 @@ void Device1_Execute(X86 *c) {
             const uint32_t mask = rd32(p), value = rd32(p + 4), negate = rd32(p + 8),
                            offset = rd32(p + 12);
             const bool taken = ((field(7) & mask) == value) != (negate != 0);
+            // The offset counts from this instruction and may only skip forward
+            // within the instructions; anything else ends execution.
             if (taken)
-                next = offset ? ip + offset : end;
+                next = offset >= 4 && offset <= end - ip ? ip + offset : end;
             break;
         }
         case 14: // D3DOP_SETSTATUS: the D3DSTATUS in the execute data
@@ -3073,7 +3088,7 @@ void Device3_SetTextureStageState(X86 *c) {
         break;
     case 18:
     case 19:
-    case 20: // MIPFILTER, MIPMAPLODBIAS, MAXMIPLEVEL: textures here have one level
+    case 20: // MIPFILTER, MIPMAPLODBIAS, MAXMIPLEVEL: the renderer draws the top level only
         dev->texture_stage[type] = value;
         break;
     case 11: // TEXCOORDINDEX: the advertised single coordinate set.
