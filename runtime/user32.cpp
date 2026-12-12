@@ -190,6 +190,7 @@ void host_set_cursor_pos(int32_t x, int32_t y) {
 void host_set_client_cursor_pos(uint32_t hwnd, int32_t x, int32_t y) {
     int32_t origin_x = 0, origin_y = 0;
     client_origin(hwnd, &origin_x, &origin_y);
+    origin_y -= menu_bar_height(find_window(hwnd)); // as host_post_client_mouse_message
     host_set_cursor_pos(int32_t(uint32_t(x) + uint32_t(origin_x)),
                         int32_t(uint32_t(y) + uint32_t(origin_y)));
 }
@@ -784,6 +785,7 @@ void u_SetWindowTextA(X86 *c) {
 }
 
 void u_SetDlgItemTextA(X86 *c) {
+    dialog_set_text(arg(c, 0), arg(c, 1), gm_str(arg(c, 2), 4096));
     set_eax(c, 1);
 }
 
@@ -1509,9 +1511,15 @@ uint32_t message_box_default(uint32_t type) {
 }
 
 void u_MessageBoxA(X86 *c) {
-    uint32_t answer = message_box_default(arg(c, 3));
-    LOGW("MessageBoxA: [%s] %s -> default button %u", gm_str(arg(c, 2), 256).c_str(),
-         gm_str(arg(c, 1), 1024).c_str(), answer);
+    std::string title = gm_str(arg(c, 2), 256), text = gm_str(arg(c, 1), 1024);
+    uint32_t answer = message_box_modal(c, title, text, arg(c, 3));
+    if (answer) {
+        LOGW("MessageBoxA: [%s] %s -> %u", title.c_str(), text.c_str(), answer);
+        set_eax(c, answer);
+        return;
+    }
+    answer = message_box_default(arg(c, 3));
+    LOGW("MessageBoxA: [%s] %s -> default button %u", title.c_str(), text.c_str(), answer);
     set_eax(c, answer);
 }
 
@@ -1604,6 +1612,18 @@ void u_wvsprintfA(X86 *c) {
     if (out)
         memcpy(g_mem + out, res.c_str(), res.size() + 1);
     set_eax(c, (uint32_t)res.size());
+}
+
+// wsprintfA(out, fmt, ...): cdecl, the caller pops. The variadic arguments
+// follow the format on the stack, which is the array wvsprintfA walks.
+void u_wsprintfA(X86 *c) {
+    X86 t = *c;
+    t.r[R_ESP] = c->r[R_ESP] - 64;
+    wr32(t.r[R_ESP] + 4, arg(c, 0));
+    wr32(t.r[R_ESP] + 8, arg(c, 1));
+    wr32(t.r[R_ESP] + 12, c->r[R_ESP] + 12);
+    u_wvsprintfA(&t);
+    set_eax(c, t.r[R_EAX]);
 }
 
 } // namespace user32
@@ -1859,6 +1879,7 @@ const ImportShim g_user32_shims[] = {
     {"USER32.dll", "MessageBoxA", 4, u_MessageBoxA},
     {"USER32.dll", "MessageBoxW", 4, u_MessageBoxW},
     {"USER32.dll", "wvsprintfA", 3, u_wvsprintfA},
+    {"USER32.dll", "wsprintfA", ARGC_CDECL, u_wsprintfA},
     // Not imported by D3DPopTB.exe, but registered so GetProcAddress and the
     // host layer can reach them.
     {"USER32.dll", "SendMessageA", 4, u_SendMessageA},

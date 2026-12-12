@@ -2,6 +2,7 @@
 // ole32, IMM32, WSOCK32 and the non-audio half of WINMM (the millisecond
 // clock, multimedia timers and mmio file access). MIDI and aux output are
 // logging-only here; real audio belongs to the audio task.
+#include "guest.h"
 #include "imports.h"
 #include "game_config.h"
 #include "layout.h"
@@ -1368,6 +1369,58 @@ void m_timeGetDevCaps(X86 *c) {
     set_eax(c, 0);
 }
 
+// No multiplayer, joystick or child processes: each reports "not there" with the
+// documented failure value, so a game takes its no-device path with the stack
+// balanced.
+void m_keybd_event(X86 *c) {
+    set_eax(c, 0);
+}
+
+void m_DirectPlayCreate(X86 *c) {
+    uint32_t out = arg(c, 1);
+    if (out && gm_valid(out, 4))
+        wr32(out, 0);
+    set_eax(c, 0x8877010Eu); // DPERR_UNAVAILABLE
+}
+
+// DirectPlayEnumerateA(callback, context): the TCP/IP service provider every
+// Windows of the period had, so a game that counts providers at startup
+// (TOCA shows "NO LINK DEVICES" with none) goes on. Creating a session still
+// fails, with DPERR_UNAVAILABLE, in DirectPlayCreate above.
+void m_DirectPlayEnumerateA(X86 *c) {
+    static uint32_t guid = 0, name = 0;
+    if (!guid) {
+        // DPSPGUID_TCPIP {36E95EE0-8577-11CF-960C-0080C7534E82}
+        static const uint8_t tcpip[16] = {0xe0, 0x5e, 0xe9, 0x36, 0x77, 0x85, 0xcf, 0x11,
+                                          0x96, 0x0c, 0x00, 0x80, 0xc7, 0x53, 0x4e, 0x82};
+        static const char label[] = "Internet TCP/IP Connection For DirectPlay";
+        guid = heap_alloc(16 + sizeof label, true);
+        if (guid) {
+            memcpy(gm_ptr(guid), tcpip, 16);
+            name = guid + 16;
+            memcpy(gm_ptr(name), label, sizeof label);
+        }
+    }
+    const uint32_t cb = arg(c, 0), ctx = arg(c, 1);
+    if (cb && guid) {
+        const uint32_t args[5] = {guid, name, 5, 0, ctx}; // DirectX 5
+        guest_call(c, cb, args, 5);
+    }
+    set_eax(c, 0); // DP_OK
+}
+
+void m_joy_unplugged(X86 *c) {
+    set_eax(c, 167); // JOYERR_UNPLUGGED
+}
+
+void m_WinExec(X86 *c) {
+    set_eax(c, 2); // ERROR_FILE_NOT_FOUND
+}
+
+void m_GetExitCodeProcess(X86 *c) {
+    set_eax(c, 0);
+}
+
 void m_timeBeginPeriod(X86 *c) {
     set_eax(c, 0);
 }
@@ -2393,6 +2446,18 @@ const ImportShim g_misc_shims[] = {
     {"DINPUT8.dll", "DirectInput8Create", 5, nullptr},
     {"SHFOLDER.dll", "SHGetFolderPathA", 5, s_SHGetFolderPathA},
     {"DSOUND.dll", "ord6", 3, nullptr}, // DirectSoundCaptureCreate
+    {"USER32.dll", "keybd_event", 4, m_keybd_event},
+    // DPLAYX by ordinal (1 DirectPlayCreate, 2 DirectPlayEnumerateA) and by name.
+    {"DPLAYX.dll", "ord1", 3, m_DirectPlayCreate},
+    {"DPLAYX.dll", "DirectPlayCreate", 3, m_DirectPlayCreate},
+    {"DPLAYX.dll", "ord2", 2, m_DirectPlayEnumerateA},
+    {"DPLAYX.dll", "DirectPlayEnumerateA", 2, m_DirectPlayEnumerateA},
+    {"WINMM.dll", "joyGetDevCapsA", 3, m_joy_unplugged},
+    {"WINMM.dll", "joyGetPosEx", 2, m_joy_unplugged},
+    {"WINMM.dll", "joyGetPos", 2, m_joy_unplugged},
+    {"WINMM.dll", "mciGetDeviceIDA", 1, nullptr},
+    {"KERNEL32.dll", "WinExec", 2, m_WinExec},
+    {"KERNEL32.dll", "GetExitCodeProcess", 2, m_GetExitCodeProcess},
     // Wave in and out: the audio task owns the behaviour; these keep the
     // stack balanced until it lands.
     {"WINMM.dll", "waveOutGetNumDevs", 0, nullptr},

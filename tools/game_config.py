@@ -357,6 +357,19 @@ def load(game_dir):
     setup_dirs = cfg.setdefault("setup", {}).setdefault("required_dirs", [])
     if not isinstance(setup_dirs, list):
         raise ValueError("%s: [setup] required_dirs must be a list" % source)
+    # The switches the original launcher passed, which the game refuses to
+    # start without (TOCA: game directory, CD drive, graphics card).
+    if not isinstance(cfg["setup"].setdefault("guest_args", ""), str):
+        raise ValueError("%s: [setup] guest_args must be a string" % source)
+    d3d = cfg.setdefault("direct3d", {})
+    if not isinstance(d3d.setdefault("render_target_write_only", False), bool):
+        raise ValueError("%s: [direct3d] render_target_write_only must be true or false" % source)
+    # Drive letters GetDriveTypeA reports as CD-ROM: a game that checks its
+    # disc by drive type runs a reduced mode when no drive is one.
+    cd_drives = cfg["setup"].setdefault("cd_drives", [])
+    if not isinstance(cd_drives, list) or not all(
+            isinstance(d, str) and len(d) == 1 and d.isalpha() for d in cd_drives):
+        raise ValueError("%s: [setup] cd_drives must be a list of drive letters" % source)
     globals_path = game_dir / translate.get("globals", "globals.toml")
     with globals_path.open("rb") as fh:
         cfg["globals"] = tomllib.load(fh).get("globals", {})

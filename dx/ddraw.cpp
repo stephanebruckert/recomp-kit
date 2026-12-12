@@ -78,6 +78,10 @@ static const uint8_t IID_IDirectDrawColorControl_[16] =
     IID_BYTES(0x4B9F0EE0, 0x0D7E, 0x11D0, 0x9B, 0x06, 0x00, 0xA0, 0xC9, 0x03, 0xA3, 0xB8);
 
 namespace {
+// [direct3d] render_target_write_only: the game never reads its 3D render
+// target back (see Surface_Lock and Blt). ddraw_set_render_target_write_only
+// changes it for tests.
+bool g_rt_write_only = RECOMP_RT_WRITE_ONLY != 0;
 void (*present_first_write)() = nullptr;
 void (*present_seal)() = nullptr;
 std::mutex present_release_mutex;
@@ -2888,7 +2892,14 @@ void Surface_Blt(X86 *c) {
         if (keys.dst)
             ++g_access_ref().dstkey_read;
         ddraw_refresh_retained_writes(src, sr);
-        d3d_read_surface(src, sr, HOST_READ_BLT_SOURCE);
+        // Showing the 3D target by blitting it to the screen, with no keys,
+        // is a present: the compositor takes the picture from the GPU. With
+        // the per-game promise that the target is never read back, no copy
+        // of it is needed on the CPU.
+        const bool rt_present = g_rt_write_only && src->id == d3d_render_target_id() &&
+                                surface_is_on_screen(dst) && !keys.src && !keys.dst;
+        if (!rt_present)
+            d3d_read_surface(src, sr, HOST_READ_BLT_SOURCE);
         if (keys.dst)
             d3d_read_surface(dst, d, HOST_READ_DSTKEY);
         // Recorded BEFORE the preservation, not just before the copy: a
@@ -2989,7 +3000,10 @@ void Surface_BltFast(X86 *c) {
     if (keys.dst)
         ++g_access_ref().dstkey_read;
     ddraw_refresh_retained_writes(src, sr);
-    d3d_read_surface(src, sr, HOST_READ_BLT_SOURCE);
+    // The same present-by-blit as in Blt (render_target_write_only).
+    if (!(g_rt_write_only && src->id == d3d_render_target_id() && surface_is_on_screen(dst) &&
+          !keys.src && !keys.dst))
+        d3d_read_surface(src, sr, HOST_READ_BLT_SOURCE);
     if (keys.dst)
         d3d_read_surface(dst, d, HOST_READ_DSTKEY);
     uint8_t *cov = record_blit(dst, d, src, sr, keys, false, 0);
@@ -3345,7 +3359,11 @@ void Surface_Lock(X86 *c) {
     note_lock_access(arg(c, 3));
     if (!(arg(c, 3) & DDLOCK_READONLY))
         presenter_write();
-    d3d_read_surface(s, r, (arg(c, 3) & DDLOCK_WRITEONLY) ? HOST_READ_LOCK_WRITE : HOST_READ_LOCK);
+    // A game that only writes into its 3D target when it locks it (TOCA
+    // draws menu text there) needs no copy of the GPU picture first: the
+    // writes are recorded and layered over it. Opt-in per game.
+    if (!(g_rt_write_only && s->id == d3d_render_target_id()))
+        d3d_read_surface(s, r, (arg(c, 3) & DDLOCK_WRITEONLY) ? HOST_READ_LOCK_WRITE : HOST_READ_LOCK);
     // A Lock is a write about to happen: the guest takes a pointer and the
     // shim never sees the stores. Any revision a frame is holding has to be
     // taken now, because after this there is no "before" left.
@@ -3372,12 +3390,11 @@ void Surface_Lock(X86 *c) {
     }
     uint32_t p = s->pixels + (uint32_t)off;
     bool v2 = desc_is_v2(desc, this_is_v2_iface(c));
+    // A partial lock moves lpSurface to the rectangle but still reports the
+    // whole surface's width and height, as DirectDraw (and Wine) do. TOCA's
+    // glyph copy bounds sheet coordinates by these, so reporting the
+    // rectangle's extent drew only the glyph at the sheet's origin.
     fill_desc(desc, s, v2, p);
-    // A partial lock reports the sub-rectangle's extent, as DirectDraw does.
-    if (rect_addr) {
-        wr32(desc + DDSD_OFF_dwWidth, (uint32_t)(r[2] - r[0]));
-        wr32(desc + DDSD_OFF_dwHeight, (uint32_t)(r[3] - r[1]));
-    }
     // What this region holds now, so Unlock can record what the guest's own
     // stores changed. EVERY accepted lock, not only the outermost: a nested
     // lock can name a different rectangle, and one taken beneath a read-only
@@ -3449,11 +3466,26 @@ void Surface_SetColorKey(X86 *c) {
         return;
     }
     bool src = (flags & DDCKEY_SRCBLT) != 0;
+    // A texture's source key is part of what the renderer was sent: TOCA
+    // keys its textures after Load has uploaded them, and a key that never
+    // reached the renderer drew every tree as an opaque square.
+    const bool had = s->has_ckey_src;
+    const uint32_t had_lo = s->ckey_src_lo, had_hi = s->ckey_src_hi;
+    auto resend_if_key_changed = [&]() {
+        if (s->has_ckey_src == had && (!had || (s->ckey_src_lo == had_lo && s->ckey_src_hi == had_hi)))
+            return;
+        ddraw_after_write(s);
+        if (s->texture_handle)
+            d3d_upload_texture(s);
+        else
+            s->tex_dirty = true;
+    };
     if (!ck) {
         if (src)
             s->has_ckey_src = false;
         else
             s->has_ckey_dst = false;
+        resend_if_key_changed();
         com_ret(c, DD_OK);
         return;
     }
@@ -3468,6 +3500,7 @@ void Surface_SetColorKey(X86 *c) {
         s->ckey_src_lo = lo;
         s->ckey_src_hi = hi;
         s->has_ckey_src = true;
+        resend_if_key_changed();
     } else {
         s->ckey_dst_lo = lo;
         s->ckey_dst_hi = hi;
@@ -5020,4 +5053,15 @@ extern "C" void ddraw_gdi_end_primary(uint32_t dc) {
         surface_pixels_changed(s);
         baseline_note_revision(s, before);
     }
+}
+
+void ddraw_set_render_target_write_only(bool on) {
+    g_rt_write_only = on;
+}
+
+int host_scene_is_offscreen(uint32_t surface) {
+    if (!g_rt_write_only)
+        return 0;
+    const ComObj *s = com_get(surface);
+    return s && s->kind == K_SURFACE && !surface_is_on_screen(s) ? 1 : 0;
 }

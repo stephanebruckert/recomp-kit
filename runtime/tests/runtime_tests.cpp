@@ -1370,6 +1370,35 @@ static void test_files(X86 *c) {
     check(call_import(c, "KERNEL32.dll", "GetLastError", {}) == 2,
           "GetLastError is ERROR_FILE_NOT_FOUND");
 
+    // GetDriveTypeA: the drives game.toml lists as cd_drives are CD-ROMs
+    // (TOCA runs network-only otherwise); any other drive is fixed.
+    for (const char *d = RECOMP_CD_DRIVES; *d; ++d) {
+        char root[4] = {*d, ':', '\\', 0};
+        check(call_import(c, "KERNEL32.dll", "GetDriveTypeA", {put_str(root)}) == 5,
+              "a cd_drives letter is DRIVE_CDROM");
+        root[0] = (char)tolower((unsigned char)*d);
+        check(call_import(c, "KERNEL32.dll", "GetDriveTypeA", {put_str(root)}) == 5,
+              "a cd_drives letter in lower case is DRIVE_CDROM");
+    }
+    if (!strchr(RECOMP_CD_DRIVES, 'C'))
+        check(call_import(c, "KERNEL32.dll", "GetDriveTypeA", {put_str("C:\\")}) == 3,
+              "C: is DRIVE_FIXED");
+
+    // OpenFile, the 16-bit era open: OF_EXIST, OF_READ handles that work with
+    // ReadFile, HFILE_ERROR and the OFSTRUCT error code for a missing file.
+    uint32_t of = scratch_block(136);
+    check(call_import(c, "KERNEL32.dll", "OpenFile", {name, of, 0x4000}) == 1,
+          "OpenFile(OF_EXIST) finds the executable");
+    check(g_mem[of] == 136 && rd16(of + 2) == 0, "OFSTRUCT has cBytes 136 and no error");
+    uint32_t hf = call_import(c, "KERNEL32.dll", "OpenFile", {name, of, 0});
+    check(hf != 0xffffffffu && call_import(c, "KERNEL32.dll", "ReadFile", {hf, buf, 8, read_count, 0}) == 1 &&
+              memcmp(host, g_mem + buf, 8) == 0,
+          "OpenFile(OF_READ) gives a handle ReadFile reads the executable through");
+    check(call_import(c, "KERNEL32.dll", "CloseHandle", {hf}) == 1, "CloseHandle of an OpenFile handle");
+    check(call_import(c, "KERNEL32.dll", "OpenFile", {missing, of, 0x4000}) == 0xffffffffu &&
+              rd16(of + 2) == 2,
+          "OpenFile of a missing file gives HFILE_ERROR and nErrCode ERROR_FILE_NOT_FOUND");
+
     uint32_t dirname = put_str(RECOMP_GUEST_ROOT);
     uint32_t attributes = call_import(c, "KERNEL32.dll", "GetFileAttributesA", {dirname});
     check(attributes != 0xffffffffu && (attributes & 0x10),
@@ -1863,6 +1892,10 @@ static void test_misc_shims(X86 *c) {
     uint32_t out = scratch_block(128);
     call_import(c, "USER32.dll", "wvsprintfA", {out, fmt, va});
     check(gm_str(out) == "blue has 12 units (002a)", "wvsprintfA -> \"%s\"", gm_str(out).c_str());
+    uint32_t out2 = scratch_block(128);
+    call_import(c, "USER32.dll", "wsprintfA", {out2, fmt, put_str("red"), 7, 0xbeef});
+    check(gm_str(out2) == "red has 7 units (beef)", "wsprintfA reads its inline arguments -> \"%s\"",
+          gm_str(out2).c_str());
 
     uint32_t spc = scratch_block(4), bps = scratch_block(4), fr = scratch_block(4),
              tot = scratch_block(4);
@@ -2201,6 +2234,30 @@ static void fake_guest_fn(X86 *c) {
     for (int i = 0; i < 4; ++i)
         g_callback_args[i] = arg(c, i);
     set_eax(c, 0x600d);
+}
+
+// DirectPlayEnumerateA offers the TCP/IP service provider once, by GUID and
+// name, to the game's stdcall callback; DirectPlayCreate still refuses.
+static uint32_t g_dp_hits, g_dp_guid, g_dp_name, g_dp_ctx;
+static void fake_dp_callback(X86 *c) {
+    ++g_dp_hits;
+    g_dp_guid = arg(c, 0);
+    g_dp_name = arg(c, 1);
+    g_dp_ctx = arg(c, 4);
+    set_eax(c, 1); // continue
+}
+static void test_directplay_providers(X86 *c) {
+    g_dp_hits = 0;
+    uint32_t cb = imports_alloc_trampoline("test", "dp_enum_callback", fake_dp_callback, 5);
+    check(call_import(c, "DPLAYX.dll", "ord2", {cb, 0x1234}) == 0, "DirectPlayEnumerateA is DP_OK");
+    check(g_dp_hits == 1, "one service provider is offered");
+    check(g_dp_ctx == 0x1234, "with the caller's context");
+    check(g_dp_guid && rd32(g_dp_guid) == 0x36E95EE0u, "the TCP/IP provider's GUID");
+    check(g_dp_name && gm_str(g_dp_name).find("TCP/IP") != std::string::npos, "and its name");
+    uint32_t out = scratch_block(4);
+    wr32(out, 0xdeadbeef);
+    check(call_import(c, "DPLAYX.dll", "ord1", {0, out, 0}) == 0x8877010Eu && rd32(out) == 0,
+          "DirectPlayCreate is DPERR_UNAVAILABLE with a null object");
 }
 
 static std::vector<uint32_t> g_geometry_messages;
@@ -4452,6 +4509,24 @@ static void test_mod_seams(X86 *c) {
     check(!g_seam_calls.empty() && g_seam_calls.back().second == WIN32_FILE_WRITE,
           "and is what resolves the write tier");
     call_import(c, "KERNEL32.dll", "CloseHandle", {hw});
+    // OpenFile with OF_CREATE alone (no OF_WRITE) still creates for writing,
+    // through the write tier: TOCA saves its settings this way.
+    {
+        g_seam_calls.clear();
+        uint32_t of = scratch + 0xa00;
+        uint32_t hc = call_import(c, "KERNEL32.dll", "OpenFile",
+                                  {put_str("data\\saved.cfg"), of, 0x1000 /*OF_CREATE*/});
+        check(hc != 0xffffffffu && !g_seam_calls.empty() &&
+                  g_seam_calls.back().second == WIN32_FILE_WRITE,
+              "OpenFile(OF_CREATE) resolves through the write tier");
+        check(call_import(c, "KERNEL32.dll", "WriteFile", {hc, put_str("CFG!"), 4, got, 0}) == 1 &&
+                  rd32(got) == 4,
+              "and the new file takes a write");
+        call_import(c, "KERNEL32.dll", "CloseHandle", {hc});
+        OsStat st;
+        check(os_stat((g_seam_root + "/write/data/saved.cfg").c_str(), &st) == 0,
+              "the created file is in the write tier");
+    }
     {
         FILE *wf = fopen((g_seam_root + "/write/data/shared.txt").c_str(), "rb");
         check(wf != nullptr, "the write tier now holds the file");
@@ -7072,6 +7147,7 @@ int main(int argc, char **argv) {
     test_heap_shims(c);
     test_memory_shims_2(c);
     test_files(c);
+    test_directplay_providers(c);
     test_version_resource(c);
     test_pinned_clock(c);
     test_cadence_trace(c);

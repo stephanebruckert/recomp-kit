@@ -75,6 +75,7 @@ struct TextureUpload {
     int32_t width = 0, height = 0, pitch = 0, bpp = 0;
     uint32_t rmask = 0, gmask = 0, bmask = 0, amask = 0;
     bool has_palette = false;
+    bool has_colorkey = false;
     uint32_t palette[256] = {0};
     std::vector<uint8_t> pixels;
 };
@@ -354,6 +355,7 @@ void host_d3d_texture(const HostD3DTexture *t) {
     u.bmask = t->bmask;
     u.amask = t->amask;
     u.has_palette = t->palette != nullptr;
+    u.has_colorkey = t->has_colorkey != 0;
     if (t->palette)
         memcpy(u.palette, t->palette, sizeof u.palette);
     if (t->pixels && t->height > 0 && t->pitch > 0)
@@ -4874,6 +4876,20 @@ static void test_palette_write_bumps_a_texture_revision() {
     CHECK(g_uploads.size() > uploads_before);
     CHECK_EQ(g_uploads.back().handle, handle);
     CHECK_EQ(g_uploads.back().revision, after);
+
+    // A source colour key set after the texture was sent reaches the renderer
+    // (TOCA keys its textures after Load); setting the same key again does not
+    // send it twice.
+    uint32_t key = sc(0x1b00);
+    wr32(key, 0);
+    wr32(key + 4, 0);
+    uploads_before = g_uploads.size();
+    CHECK_EQ(call_method(texsurf, S_SetColorKey, {DDCKEY_SRCBLT, key}), DD_OK);
+    CHECK(g_uploads.size() > uploads_before);
+    CHECK(!g_uploads.empty() && g_uploads.back().handle == handle && g_uploads.back().has_colorkey);
+    uploads_before = g_uploads.size();
+    CHECK_EQ(call_method(texsurf, S_SetColorKey, {DDCKEY_SRCBLT, key}), DD_OK);
+    CHECK_EQ(g_uploads.size(), uploads_before);
 }
 
 // A draw can name a revision the renderer never received without anything
@@ -6598,6 +6614,44 @@ static void test_dinput() {
 
 // Miles Sound System: every import has the arity its decorated name states,
 // so a call through it leaves ESP where the caller expects.
+// Miles double buffering: the game fills two halves alternately; the first
+// starts a gapless stream, each later one is appended, and a half is offered
+// again only once the host has played past it.
+static void test_mss32_double_buffer() {
+    cpu_reset();
+    g_plays.clear();
+    g_queue_enabled = true;
+    uint32_t smp = call_shim(tramp("mss32.dll", "_AIL_allocate_sample_handle@4"), {0});
+    CHECK(smp != 0);
+    call_shim(tramp("mss32.dll", "_AIL_init_sample@4"), {smp});
+    call_shim(tramp("mss32.dll", "_AIL_set_sample_type@12"), {smp, 3, 0}); // 16-bit stereo
+    call_shim(tramp("mss32.dll", "_AIL_set_sample_playback_rate@8"), {smp, 22050});
+    uint32_t ready = tramp("mss32.dll", "_AIL_sample_buffer_ready@4"),
+             load = tramp("mss32.dll", "_AIL_load_sample_buffer@16");
+    uint32_t buf = sc(0x800);
+    for (uint32_t i = 0; i < 1024; ++i)
+        wr8(buf + i, uint8_t(i));
+    CHECK_EQ(call_shim(ready, {smp}), 0u);
+    call_shim(load, {smp, 0, buf, 1024});
+    CHECK_EQ(g_plays.size(), 1u);
+    if (!g_plays.empty()) {
+        CHECK_EQ(g_plays[0].rate, 22050);
+        CHECK_EQ(g_plays[0].channels, 2);
+        CHECK_EQ(g_plays[0].bits, 16);
+        CHECK_EQ(g_plays[0].loop, 0);
+    }
+    CHECK_EQ(call_shim(ready, {smp}), 1u);
+    call_shim(load, {smp, 1, buf, 1024});
+    CHECK_EQ(g_plays.size(), 1u); // appended, not restarted
+    CHECK_EQ(g_queues.size(), 1u);
+    CHECK_EQ(call_shim(ready, {smp}), 0xffffffffu); // both halves still queued
+    g_stream_played = 1024;                          // the host has played half 0
+    CHECK_EQ(call_shim(ready, {smp}), 0u);
+    call_shim(tramp("mss32.dll", "_AIL_end_sample@4"), {smp});
+    call_shim(tramp("mss32.dll", "_AIL_release_sample_handle@4"), {smp});
+    g_queue_enabled = false;
+}
+
 static void test_mss32_arities() {
     cpu_reset();
     struct {
@@ -6613,6 +6667,11 @@ static void test_mss32_arities() {
         {"_AIL_allocate_sample_handle@4", 1},
         {"_AIL_release_sample_handle@4", 1},
         {"_AIL_init_sample@4", 1},
+        {"_AIL_set_sample_playback_rate@8", 2},
+        {"_AIL_minimum_sample_buffer_size@12", 3},
+        {"_AIL_set_sample_type@12", 3},
+        {"_AIL_load_sample_buffer@16", 4},
+        {"_AIL_sample_buffer_ready@4", 1},
         {"_AIL_set_sample_file@12", 3},
         {"_AIL_start_sample@4", 1},
         {"_AIL_end_sample@4", 1},
@@ -6655,6 +6714,11 @@ static void test_mss32_arities() {
     CHECK_EQ(imports_argc(TRAMP_BASE + 1), 0u);
     CHECK_EQ(imports_argc(TRAMP_BASE + imports_count() * TRAMP_STRIDE), 0u);
     CHECK_EQ(call_shim(tramp("mss32.dll", "_AIL_startup@0"), {}), 1u);
+    // 22050 Hz 16-bit stereo: 1/16 s is 5512 bytes, rounded up to 5632.
+    CHECK_EQ(call_shim(tramp("mss32.dll", "_AIL_minimum_sample_buffer_size@12"), {0, 22050, 3}),
+             5632u);
+    CHECK_EQ(call_shim(tramp("mss32.dll", "_AIL_minimum_sample_buffer_size@12"), {0, 11025, 0}) % 256,
+             0u);
     CHECK_EQ(call_shim(tramp("mss32.dll", "_AIL_enumerate_3D_providers@12"), {0, 0, 0}), 0u);
     CHECK_EQ(call_shim(tramp("mss32.dll", "_AIL_open_3D_provider@4"), {0}), 1u);
     uint32_t sample = call_shim(tramp("mss32.dll", "_AIL_allocate_sample_handle@4"), {0});
@@ -8209,6 +8273,328 @@ static void test_find_device_literal() {
     CHECK_EQ(call_method(d3d, D3D_FindDevice, {search, result}), DDERR_NOTFOUND);
 }
 
+// Direct3D 5 execute buffers through the version 1 device a DX5 game reaches
+// by QueryInterface on its Device2. Literal IIDs and slot numbers, as above.
+// D3DVT_VERTEX draws are lit from the material, ambient and viewport lights
+// and reach the renderer as D3DVT_LVERTEX: a red material under a white light
+// from above is red where the normal faces up and black where it faces away.
+// [direct3d] render_target_write_only: locking the 3D target and blitting it
+// unkeyed to the screen take no read-back; a keyed blit still reads it, and
+// with the option off every reader does.
+static void test_render_target_write_only() {
+    CHECK(make_device_for_test());
+    if (!g_t3_dev)
+        return;
+    g_rec_dd = g_t3_dd;
+    uint32_t primary = make_primary_chain_for_test();
+    CHECK(primary != 0);
+    ComObj *rt = com_this(g_t3_target);
+    auto dirty = [&] {
+        host_d3d_mark_dirty(rt->id, ddraw_surface_generation(rt->id), {0, 0, 64, 64});
+    };
+    auto lock_unlock = [&] {
+        uint32_t desc = sc(0x700);
+        gm_zero(desc, DDSD_SIZE);
+        wr32(desc + DDSD_OFF_dwSize, DDSD_SIZE);
+        CHECK_EQ(call_method(g_t3_target, S_Lock, {0, desc, DDLOCK_WAIT, 0}), DD_OK);
+        CHECK_EQ(call_method(g_t3_target, S_Unlock, {0}), DD_OK);
+    };
+    ddraw_set_render_target_write_only(true);
+    const uint64_t before = host_readback_count_for_test();
+    dirty();
+    lock_unlock();
+    CHECK_EQ(host_readback_count_for_test(), before);
+    dirty();
+    CHECK_EQ(call_method(primary, S_Blt, {0, g_t3_target, 0, DDBLT_WAIT, 0}), DD_OK);
+    CHECK_EQ(host_readback_count_for_test(), before);
+    // A keyed blit reads the source's pixels to test them: it still copies back.
+    uint32_t key = sc(0x780);
+    wr32(key, 0);
+    wr32(key + 4, 0);
+    CHECK_EQ(call_method(g_t3_target, S_SetColorKey, {DDCKEY_SRCBLT, key}), DD_OK);
+    dirty();
+    CHECK_EQ(call_method(primary, S_Blt, {0, g_t3_target, 0, DDBLT_KEYSRC | DDBLT_WAIT, 0}), DD_OK);
+    CHECK_EQ(host_readback_count_for_test(), before + 1);
+    // The off-screen target is presented boxed; the screen itself is not off screen.
+    CHECK_EQ(host_scene_is_offscreen(rt->id), 1);
+    CHECK_EQ(host_scene_is_offscreen(rec_obj(primary)->id), 0);
+    ddraw_set_render_target_write_only(false);
+    CHECK_EQ(host_scene_is_offscreen(rt->id), 0);
+    dirty();
+    lock_unlock();
+    CHECK_EQ(host_readback_count_for_test(), before + 2);
+    ddraw_set_render_target_write_only(false);
+}
+
+static void test_d3d_vertex_lighting() {
+    cpu_reset();
+    g_draws.clear();
+    uint32_t target = make_render_target_for_test(640, 480, 16);
+    uint32_t dd = rec_dd(), iid = sc(0x40), out = sc(0x60);
+    const uint8_t iid_d3d2[16] = {0xC1, 0x1E, 0xAE, 0x6A, 0x2A, 0x66, 0xD0, 0x11,
+                                  0x88, 0x9D, 0x00, 0xAA, 0x00, 0xBB, 0xB7, 0x6A};
+    const uint8_t hal[16] = {0xe0, 0x3d, 0xe6, 0x84, 0xaa, 0x46, 0xcf, 0x11,
+                             0x81, 0x6f, 0,    0,    0xc0, 0x20, 0x15, 0x6e};
+    memcpy(gm_ptr(iid), iid_d3d2, 16);
+    CHECK_EQ(call_method(dd, 0, {iid, out}), S_OK);
+    uint32_t d3d2 = rd32(out);
+    memcpy(gm_ptr(iid), hal, 16);
+    CHECK_EQ(call_method(d3d2, 8, {iid, target, out}), D3D_OK_); // CreateDevice
+    uint32_t dev = rd32(out);
+    CHECK_EQ(call_method(d3d2, 6, {out, 0}), D3D_OK_); // CreateViewport
+    uint32_t vp = rd32(out);
+    CHECK_EQ(call_method(dev, 6, {vp}), D3D_OK_);  // AddViewport
+    CHECK_EQ(call_method(dev, 13, {vp}), D3D_OK_); // SetCurrentViewport
+
+    CHECK_EQ(call_method(d3d2, 4, {out, 0}), D3D_OK_); // CreateLight
+    uint32_t light = rd32(out), ld = sc(0x100);
+    gm_zero(ld, 80);
+    wr32(ld, 80);    // D3DLIGHT2
+    wr32(ld + 4, 3); // D3DLIGHT_DIRECTIONAL
+    for (int k = 0; k < 4; ++k)
+        wrf32(ld + 8 + 4 * k, 1.0f);
+    wrf32(ld + 40, -1.0f); // direction (0, -1, 0): light from above
+    wr32(ld + 76, 1);      // D3DLIGHT_ACTIVE
+    CHECK_EQ(call_method(light, 4, {ld}), D3D_OK_); // SetLight
+    CHECK_EQ(call_method(vp, 13, {light}), D3D_OK_); // AddLight
+
+    CHECK_EQ(call_method(d3d2, 5, {out, 0}), D3D_OK_); // CreateMaterial
+    uint32_t mat = rd32(out), md = sc(0x180);
+    gm_zero(md, 80);
+    wr32(md, 80);
+    wrf32(md + 4, 1.0f);  // diffuse red
+    wrf32(md + 16, 1.0f); // diffuse alpha
+    CHECK_EQ(call_method(mat, 3, {md}), D3D_OK_);         // SetMaterial
+    CHECK_EQ(call_method(mat, 5, {dev, out}), D3D_OK_);   // GetHandle
+    CHECK_EQ(call_method(dev, 25, {1, rd32(out)}), D3D_OK_); // LIGHTSTATE_MATERIAL
+    CHECK_EQ(call_method(dev, 25, {2, 0}), D3D_OK_);         // LIGHTSTATE_AMBIENT
+
+    uint32_t v = sc(0x400);
+    gm_zero(v, 96);
+    const float normals_y[3] = {1, 1, -1};
+    for (int i = 0; i < 3; ++i) {
+        wrf32(v + 32 * i + 0, float(i));
+        wrf32(v + 32 * i + 16, normals_y[i]);
+        wrf32(v + 32 * i + 24, 0.25f); // tu survives
+    }
+    CHECK_EQ(call_method(dev, 10, {}), D3D_OK_); // BeginScene
+    CHECK_EQ(call_method(dev, 29, {4 /*TRIANGLELIST*/, 1 /*VERTEX*/, v, 3, 0}), D3D_OK_);
+    CHECK_EQ(call_method(dev, 11, {}), D3D_OK_); // EndScene
+    CHECK_EQ(g_draws.size(), 1u);
+    if (!g_draws.empty()) {
+        const DrawRecord &d = g_draws[0];
+        CHECK_EQ(d.vertex_type, 2u); // D3DVT_LVERTEX
+        uint32_t c0, c2;
+        float tu;
+        memcpy(&c0, d.vertices.data() + 16, 4);
+        memcpy(&c2, d.vertices.data() + 64 + 16, 4);
+        memcpy(&tu, d.vertices.data() + 24, 4);
+        CHECK_EQ(c0, 0xffff0000u);
+        CHECK_EQ(c2, 0xff000000u);
+        CHECK(tu == 0.25f);
+    }
+    // An ambient with zero RGB gives its level in the top byte: the face away
+    // from the light is grey, not black.
+    g_draws.clear();
+    gm_zero(md, 80);
+    wr32(md, 80);
+    for (int k = 0; k < 4; ++k) {
+        wrf32(md + 4 + 4 * k, 1.0f);
+        wrf32(md + 20 + 4 * k, 1.0f); // ambient reflectance
+    }
+    CHECK_EQ(call_method(mat, 3, {md}), D3D_OK_);
+    CHECK_EQ(call_method(dev, 25, {2, 0x40000000u}), D3D_OK_);
+    CHECK_EQ(call_method(dev, 10, {}), D3D_OK_);
+    CHECK_EQ(call_method(dev, 29, {4, 1, v, 3, 0}), D3D_OK_);
+    CHECK_EQ(call_method(dev, 11, {}), D3D_OK_);
+    if (!g_draws.empty()) {
+        uint32_t c2;
+        memcpy(&c2, g_draws[0].vertices.data() + 64 + 16, 4);
+        CHECK_EQ(c2, 0xff404040u);
+    }
+}
+
+static void test_d3d5_execute_buffer() {
+    cpu_reset();
+    g_draws.clear();
+    uint32_t target = make_render_target_for_test(640, 480, 16);
+    uint32_t dd = rec_dd(), iid = sc(0x40), out = sc(0x60);
+    const uint8_t iid_d3d2[16] = {0xC1, 0x1E, 0xAE, 0x6A, 0x2A, 0x66, 0xD0, 0x11,
+                                  0x88, 0x9D, 0x00, 0xAA, 0x00, 0xBB, 0xB7, 0x6A};
+    const uint8_t iid_d3d1[16] = {0x80, 0x00, 0xBA, 0x3B, 0x21, 0x24, 0xCF, 0x11,
+                                  0xA3, 0x1A, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56};
+    const uint8_t iid_dev1[16] = {0x00, 0x88, 0x10, 0x64, 0x7D, 0x95, 0xD0, 0x11,
+                                  0x89, 0xAB, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29};
+    const uint8_t hal[16] = {0xe0, 0x3d, 0xe6, 0x84, 0xaa, 0x46, 0xcf, 0x11,
+                             0x81, 0x6f, 0,    0,    0xc0, 0x20, 0x15, 0x6e};
+    memcpy(gm_ptr(iid), iid_d3d2, 16);
+    CHECK_EQ(call_method(dd, 0, {iid, out}), S_OK);
+    uint32_t d3d2 = rd32(out);
+    memcpy(gm_ptr(iid), iid_d3d1, 16);
+    CHECK_EQ(call_method(dd, 0, {iid, out}), S_OK);
+    uint32_t d3d1 = rd32(out);
+    CHECK_EQ(com_iface_of(d3d1), IF_D3D);
+    memcpy(gm_ptr(iid), hal, 16);
+    CHECK_EQ(call_method(d3d2, 8, {iid, target, out}), D3D_OK_); // CreateDevice
+    uint32_t dev2 = rd32(out);
+    memcpy(gm_ptr(iid), iid_dev1, 16);
+    CHECK_EQ(call_method(dev2, 0, {iid, out}), S_OK);
+    uint32_t dev = rd32(out);
+    CHECK_EQ(com_iface_of(dev), IF_D3DDEVICE);
+    CHECK_EQ(call_method(dev, 21, {out}), D3D_OK_); // GetDirect3D: the version 1 factory
+    CHECK_EQ(com_iface_of(rd32(out)), IF_D3D);
+    call_method(rd32(out), 2, {});
+
+    // A version 1 viewport from the version 1 factory, added to the version 1 device.
+    CHECK_EQ(call_method(d3d1, 7, {out, 0}), D3D_OK_); // CreateViewport
+    uint32_t vp = rd32(out);
+    CHECK_EQ(com_iface_of(vp), IF_D3DVIEWPORT);
+    CHECK_EQ(call_method(dev, 9, {vp}), D3D_OK_); // AddViewport
+
+    // Matrix handles round-trip.
+    CHECK_EQ(call_method(dev, 15, {out}), D3D_OK_); // CreateMatrix
+    uint32_t mh = rd32(out), m = sc(0x200), back = sc(0x280);
+    CHECK(mh != 0);
+    for (uint32_t i = 0; i < 16; ++i)
+        wrf32(m + 4 * i, float(i));
+    CHECK_EQ(call_method(dev, 16, {mh, m}), D3D_OK_);
+    CHECK_EQ(call_method(dev, 17, {mh, back}), D3D_OK_);
+    CHECK(rdf32(back + 4 * 7) == 7.0f);
+
+    uint32_t desc = sc(0x300);
+    gm_zero(desc, 20);
+    wr32(desc, 20);
+    wr32(desc + 4, 1); // D3DDEB_BUFSIZE
+    wr32(desc + 12, 1024);
+    CHECK_EQ(call_method(dev, 6, {desc, out, 0}), D3D_OK_); // CreateExecuteBuffer
+    uint32_t eb = rd32(out);
+    CHECK_EQ(com_iface_of(eb), IF_D3DEXECUTEBUFFER);
+    CHECK_EQ(call_method(eb, 4, {desc}), D3D_OK_); // Lock
+    uint32_t buf = rd32(desc + 16);
+    CHECK(buf != 0 && rd32(desc + 12) == 1024u);
+
+    // Three screen-space vertices, then: two PROCESSVERTICES COPY groups of the
+    // same vertices into slots 0-2 and 3-5, a TRIANGLE op with one triangle
+    // per group and one that mixes them, and EXIT.
+    for (uint32_t i = 0; i < 3; ++i) {
+        wrf32(buf + i * 32, float(10 + i * 20));
+        wrf32(buf + i * 32 + 4, float(i == 1 ? 50 : 10));
+        wrf32(buf + i * 32 + 12, 1.0f);
+        wr32(buf + i * 32 + 16, 0xffffffff);
+    }
+    uint32_t ip = buf + 96;
+    auto ins = [&](uint8_t op, uint8_t size, uint16_t count) {
+        wr8(ip, op);
+        wr8(ip + 1, size);
+        wr16(ip + 2, count);
+        ip += 4;
+    };
+    ins(9, 16, 2); // PROCESSVERTICES x2
+    for (uint32_t dest : {0u, 3u}) {
+        wr32(ip, 2); // D3DPROCESSVERTICES_COPY
+        wr16(ip + 4, 0);
+        wr16(ip + 6, (uint16_t)dest);
+        wr32(ip + 8, 3);
+        wr32(ip + 12, 0);
+        ip += 16;
+    }
+    ins(3, 8, 3); // TRIANGLE x3
+    const uint16_t tris[3][3] = {{0, 1, 2}, {3, 4, 5}, {0, 4, 5}};
+    for (const auto &t : tris) {
+        wr16(ip, t[0]);
+        wr16(ip + 2, t[1]);
+        wr16(ip + 4, t[2]);
+        wr16(ip + 6, 0);
+        ip += 8;
+    }
+    ins(11, 0, 0); // EXIT
+    ins(3, 8, 1);  // never reached
+    wr16(ip, 0);
+    wr16(ip + 2, 1);
+    wr16(ip + 4, 2);
+    ip += 8;
+    CHECK_EQ(call_method(eb, 5, {}), D3D_OK_); // Unlock
+    uint32_t data = sc(0x340);
+    gm_zero(data, 48);
+    wr32(data, 48);
+    wr32(data + 8, 3);                // dwVertexCount
+    wr32(data + 12, 96);              // dwInstructionOffset
+    wr32(data + 16, ip - (buf + 96)); // dwInstructionLength
+    CHECK_EQ(call_method(eb, 6, {data}), D3D_OK_); // SetExecuteData
+
+    CHECK_EQ(call_method(dev, 19, {}), D3D_OK_);           // BeginScene
+    CHECK_EQ(call_method(dev, 8, {eb, vp, 1}), D3D_OK_);   // Execute
+    CHECK_EQ(call_method(dev, 20, {}), D3D_OK_);           // EndScene
+    // One draw per group; the mixed triangle and everything after EXIT are not drawn.
+    CHECK_EQ(g_draws.size(), 2u);
+    for (const DrawRecord &d : g_draws) {
+        CHECK_EQ(d.vertex_type, D3DVT_TLVERTEX);
+        CHECK_EQ(d.primitive_type, 4u); // D3DPT_TRIANGLELIST
+        CHECK_EQ(d.vertex_count, 3u);
+        CHECK(d.indices == std::vector<uint16_t>({0, 1, 2}));
+    }
+    call_method(eb, 2, {});
+    call_method(vp, 2, {});
+    call_method(dev, 2, {});
+    call_method(dev2, 2, {});
+    call_method(target, 2, {});
+    call_method(d3d1, 2, {});
+    call_method(d3d2, 2, {});
+}
+
+// D3DDEVICEDESC is 172/204/252 bytes for DX3-5/DX5/DX6 callers. GetCaps and
+// FindDevice must write no more than the caller's version knows.
+static void test_device_desc_sizes() {
+    cpu_reset();
+    uint32_t target = make_render_target_for_test(640, 480, 16);
+    uint32_t dd = rec_dd(), iid = sc(0x40), out = sc(0x60);
+    const uint8_t iid_d3d2[16] = {0xC1, 0x1E, 0xAE, 0x6A, 0x2A, 0x66, 0xD0, 0x11,
+                                  0x88, 0x9D, 0x00, 0xAA, 0x00, 0xBB, 0xB7, 0x6A};
+    const uint8_t hal[16] = {0xe0, 0x3d, 0xe6, 0x84, 0xaa, 0x46, 0xcf, 0x11,
+                             0x81, 0x6f, 0,    0,    0xc0, 0x20, 0x15, 0x6e};
+    memcpy(gm_ptr(iid), iid_d3d2, 16);
+    CHECK_EQ(call_method(dd, 0, {iid, out}), S_OK);
+    uint32_t d3d = rd32(out);
+    memcpy(gm_ptr(iid), hal, 16);
+    CHECK_EQ(call_method(d3d, 8, {iid, target, out}), D3D_OK_);
+    uint32_t dev = rd32(out);
+
+    uint32_t hw = sc(0x400), hel = sc(0x600);
+    gm_zero(hw, 0x100);
+    gm_zero(hel, 0x100);
+    wr32(hw, 204);
+    wr32(hw + 204, 0xA5A5A5A5u);
+    wr32(hel, 172);
+    wr32(hel + 172, 0x5A5A5A5Au);
+    CHECK_EQ(call_method(dev, 3, {hw, hel}), D3D_OK_); // GetCaps
+    CHECK_EQ(rd32(hw), 204u);
+    CHECK_EQ(rd32(hw + 204), 0xA5A5A5A5u);
+    CHECK_EQ(rd32(hel), 172u);
+    CHECK_EQ(rd32(hel + 172), 0x5A5A5A5Au);
+    CHECK(rd32(hw + 12) != 0); // dwDevCaps was filled
+
+    // A DX5 D3DFINDDEVICERESULT: GUID and two 204-byte descriptions.
+    uint32_t search = sc(0x800), result = sc(0xa00);
+    gm_zero(search, 92);
+    wr32(search, 92);
+    wr32(search + 4, 2); // D3DFDS_GUID
+    memcpy(gm_ptr(search + 0x10), hal, 16);
+    const uint32_t dx5 = 4 + 16 + 2 * 204;
+    gm_zero(result, dx5 + 4);
+    wr32(result, dx5);
+    wr32(result + dx5, 0xC3C3C3C3u);
+    CHECK_EQ(call_method(d3d, 7, {search, result}), D3D_OK_); // FindDevice
+    CHECK_EQ(rd32(result + 0x14), 204u);       // hardware description
+    CHECK_EQ(rd32(result + 0x14 + 204), 204u); // software description
+    CHECK_EQ(rd32(result + dx5), 0xC3C3C3C3u);
+    wr32(result, dx5 + 2); // a size naming no DirectX version
+    CHECK_EQ(call_method(d3d, 7, {search, result}), DDERR_INVALIDPARAMS);
+
+    call_method(dev, 2, {});
+    call_method(target, 2, {});
+    call_method(d3d, 2, {});
+}
+
 // The game's viewport record is 11 dwords and reaches SetViewport2 at +0x44.
 static void test_viewport_record() {
     cpu_reset();
@@ -8728,10 +9114,16 @@ static void test_partial_lock_bottom_edge() {
     wr32(ld + DDSD_OFF_dwSize, SDK_DDSURFACEDESC);
     uint32_t hr = call_method(surf, S_Lock, {rect, ld, DDLOCK_WAIT, 0});
     CHECK_EQ(hr, DD_OK);
-    CHECK_EQ(rd32(ld + DDSD_OFF_dwWidth), 32u);
-    CHECK_EQ(rd32(ld + DDSD_OFF_dwHeight), 4u);
+    // The pointer moves to the rectangle; the size stays the surface's.
+    CHECK_EQ(rd32(ld + DDSD_OFF_dwWidth), 64u);
+    CHECK_EQ(rd32(ld + DDSD_OFF_dwHeight), 64u);
     uint32_t p = rd32(ld + DDSD_OFF_lpSurface);
     CHECK(p != 0);
+    gm_zero(sc(0x380), SDK_DDSURFACEDESC);
+    wr32(sc(0x380) + DDSD_OFF_dwSize, SDK_DDSURFACEDESC);
+    CHECK_EQ(call_method(surf, S_Lock, {0, sc(0x380), DDLOCK_WAIT, 0}), DD_OK);
+    CHECK_EQ(p, rd32(sc(0x380) + DDSD_OFF_lpSurface) + 60 * rd32(ld + DDSD_OFF_lPitch) + 32);
+    CHECK_EQ(call_method(surf, S_Unlock, {0}), DD_OK);
     // The last row of the region is writable, which is what the bound governs.
     uint32_t pitch = rd32(ld + DDSD_OFF_lPitch);
     wr8(p + 3 * pitch + 31, 0xAB);
@@ -12847,6 +13239,77 @@ static void test_avi_asset(const char *path) {
     heap_free(output);
 }
 
+// Unsigned 8-bit PCM, the soundtrack format of 1990s AVI and WAV files,
+// decodes to centred signed samples rather than to silence.
+static void test_media_u8_wav() {
+#ifdef RECOMP_HAVE_FFMPEG
+    const char *path = "build/recomp/u8-test.wav";
+    const uint8_t pcm[] = {128, 255, 0, 192, 64, 128, 128, 128};
+    std::vector<uint8_t> f;
+    auto put32 = [&](uint32_t v) {
+        for (int k = 0; k < 4; ++k)
+            f.push_back(uint8_t(v >> (8 * k)));
+    };
+    auto put16 = [&](uint16_t v) {
+        f.push_back(uint8_t(v));
+        f.push_back(uint8_t(v >> 8));
+    };
+    f.insert(f.end(), {'R', 'I', 'F', 'F'});
+    put32(36 + sizeof pcm);
+    f.insert(f.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
+    put32(16);
+    put16(1);    // PCM
+    put16(1);    // mono
+    put32(8000); // Hz
+    put32(8000);
+    put16(1);
+    put16(8);
+    f.insert(f.end(), {'d', 'a', 't', 'a'});
+    put32(sizeof pcm);
+    f.insert(f.end(), pcm, pcm + sizeof pcm);
+    FILE *out = fopen(path, "wb");
+    CHECK(out != nullptr);
+    if (!out)
+        return;
+    fwrite(f.data(), 1, f.size(), out);
+    fclose(out);
+    mf::Media media;
+    CHECK(media.open(path));
+    CHECK(media.has_audio());
+    media.fill_audio(64);
+    auto got = media.take_audio();
+    CHECK(got.size() >= 4);
+    if (got.size() >= 4) {
+        CHECK_EQ(got[0], 0);
+        CHECK(got[1] > 32000);
+        CHECK(got[2] < -32000);
+        CHECK(got[3] > 16000 && got[3] < 16500);
+    }
+    remove(path);
+#endif
+}
+
+// MCI digital video: the paths a game takes before and around a film.
+static void test_mci_device() {
+    cpu_reset();
+    uint32_t send = tramp("WINMM.dll", "mciSendCommandA"), getid = tramp("WINMM.dll", "mciGetDeviceIDA");
+    uint32_t p = sc(0x100);
+    gm_zero(p, 32);
+    // MCI_OPEN with MCI_OPEN_TYPE alone loads the driver and names a device.
+    CHECK_EQ(call_shim(send, {0, 0x803, 0x2000, p}), 0u);
+    CHECK(rd32(p + 4) != 0);
+    gm_put_str(sc(0x200), "avivideo", 32);
+    CHECK_EQ(call_shim(getid, {sc(0x200)}), 0u); // no film open
+    // A film that is not there is MCIERR_FILE_NOT_FOUND.
+    gm_zero(p, 32);
+    gm_put_str(sc(0x240), "video\\no-such-film.avi", 64);
+    wr32(p + 12, sc(0x240));
+    CHECK_EQ(call_shim(send, {0, 0x803, 0x30200, p}), 275u);
+    // Commands to a device that is not open are MCIERR_INVALID_DEVICE_ID; a close is harmless.
+    CHECK_EQ(call_shim(send, {1, 0x806, 1, p}), 257u);
+    CHECK_EQ(call_shim(send, {1, 0x804, 0, p}), 0u);
+}
+
 // Optional audio probe uses the same decoder as file-backed CD music. A
 // generated Ogg tone works in CI; private tracks can be checked locally.
 static void test_audio_asset(const char *path) {
@@ -12882,6 +13345,9 @@ static void test_audio_asset(const char *path) {
 }
 
 int main() {
+    // Every test is written against the kit's default: a game's
+    // [direct3d] render_target_write_only would skip the read-backs they count.
+    ddraw_set_render_target_write_only(false);
     // Unbuffered, not line buffered: Windows treats _IOLBF as full buffering
     // and a fail-fast abort drops everything queued, including the name of
     // the test that died.
@@ -13024,6 +13490,13 @@ int main() {
         {"SetRenderTarget self", test_setrendertarget_same_surface},
         {"FindDevice, literal", test_find_device_literal},
         {"viewport record", test_viewport_record},
+        {"unsigned 8-bit media audio", test_media_u8_wav},
+        {"MCI digital video device", test_mci_device},
+        {"Miles double buffering", test_mss32_double_buffer},
+        {"render target write-only", test_render_target_write_only},
+        {"D3DVT_VERTEX lighting", test_d3d_vertex_lighting},
+        {"Direct3D5 execute buffer", test_d3d5_execute_buffer},
+        {"device description sizes", test_device_desc_sizes},
         {"GetDeviceData stride", test_device_data_stride16},
         {"GetClipStatus canary", test_clipstatus_canary},
         {"overflow rejection", test_overflow_rejection},
