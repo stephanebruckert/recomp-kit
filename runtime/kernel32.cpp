@@ -4835,29 +4835,6 @@ void k_lstrcpyA(X86 *c) {
     set_eax(c, d);
 }
 
-// lstrcmpA / lstrcmpiA: Windows compares with the user locale's word sort;
-// for the ASCII names games compare, that is byte order, case-folded for the
-// i form. The result is only ever tested for sign.
-static int lstr_compare(const std::string &a, const std::string &b, bool fold) {
-    for (size_t i = 0;; ++i) {
-        int x = i < a.size() ? (unsigned char)a[i] : 0, y = i < b.size() ? (unsigned char)b[i] : 0;
-        if (fold) {
-            x = tolower(x);
-            y = tolower(y);
-        }
-        if (x != y)
-            return x < y ? -1 : 1;
-        if (!x)
-            return 0;
-    }
-}
-void k_lstrcmpA(X86 *c) {
-    set_eax(c, (uint32_t)lstr_compare(gm_str(arg(c, 0)), gm_str(arg(c, 1)), false));
-}
-void k_lstrcmpiA(X86 *c) {
-    set_eax(c, (uint32_t)lstr_compare(gm_str(arg(c, 0)), gm_str(arg(c, 1)), true));
-}
-
 void k_lstrcatA(X86 *c) {
     uint32_t d = arg(c, 0);
     std::string a = gm_str(d), b = gm_str(arg(c, 1));
