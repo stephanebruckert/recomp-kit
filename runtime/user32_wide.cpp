@@ -625,19 +625,37 @@ void enum_settings_w(X86 *c) {
 void enum_settings_a(X86 *c) {
     enum_settings(c, false);
 }
-// CharToOemA/OemToCharA(src, dst): the kit keeps one code page for both, so
-// the text is copied as it is (src and dst may be the same buffer).
+// One Windows-1252 character in upper case: ASCII, the accented letters
+// (except the division sign) and the three letters whose capital sits lower.
+static uint8_t upper_1252(uint8_t ch) {
+    if ((ch >= 'a' && ch <= 'z') || (ch >= 0xe0 && ch <= 0xfe && ch != 0xf7))
+        return uint8_t(ch - 0x20);
+    switch (ch) {
+    case 0x9a:
+        return 0x8a; // š
+    case 0x9c:
+        return 0x8c; // œ
+    case 0x9e:
+        return 0x8e; // ž
+    case 0xff:
+        return 0x9f; // ÿ
+    default:
+        return ch;
+    }
+}
 // CharUpperA(text or one character in the low word): upper-cases in place.
 void char_upper_a(X86 *c) {
     uint32_t p = arg(c, 0);
     if (p < 0x10000) {
-        set_eax(c, uint32_t(toupper(int(p & 0xff))));
+        set_eax(c, upper_1252(uint8_t(p)));
         return;
     }
     for (uint32_t i = 0; gm_valid(p + i, 1) && g_mem[p + i]; ++i)
-        g_mem[p + i] = uint8_t(toupper(g_mem[p + i]));
+        g_mem[p + i] = upper_1252(g_mem[p + i]);
     set_eax(c, p);
 }
+// CharToOemA/OemToCharA(src, dst): the kit keeps one code page for both, so
+// the text is copied as it is (src and dst may be the same buffer).
 void char_oem_copy(X86 *c) {
     uint32_t src = arg(c, 0), dst = arg(c, 1);
     if (!src || !dst) {

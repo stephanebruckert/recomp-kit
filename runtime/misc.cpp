@@ -1632,7 +1632,10 @@ void m_WinExec(X86 *c) {
     set_eax(c, 2); // ERROR_FILE_NOT_FOUND
 }
 
+// WinExec returns no process handle (a [children] game is the host's), so no
+// handle names a process.
 void m_GetExitCodeProcess(X86 *c) {
+    set_last_error(6); // ERROR_INVALID_HANDLE
     set_eax(c, 0);
 }
 

@@ -432,7 +432,8 @@ void k_GetPrivateProfileIntA(X86 *c) {
         heap_free(tmp);
     char *end = nullptr;
     long n = strtol(value.c_str(), &end, 10);
-    set_eax(c, value.empty() || end == value.c_str() ? arg(c, 2) : (uint32_t)n);
+    // A missing or empty value gives the default; one that is not a number, 0.
+    set_eax(c, value.empty() ? arg(c, 2) : end == value.c_str() ? 0 : (uint32_t)n);
 }
 static void write_private_profile_string(X86 *c, bool wide) {
     if (!arg(c, 0)) {

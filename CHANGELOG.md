@@ -5,13 +5,10 @@
 - Incoming (Rage, 1998; GOG's build) plays (its CD music through MCI
   `cdaudio`, below): complex mipmap textures get their levels and textures
   report video memory; `[direct3d] flip_waits_for_refresh` locks primary
-  flips to the display for a game with no frame limiter; lstrcmp(i)A,
-  FindResourceA, GlobalHandle, accelerators and DirectPlay's lobby answer.
-- Borland C++ programs (Creep): a 256-colour system palette: the twenty
-  static colours, and the middle of the last realized palette, which
-  `GetSystemPaletteEntries` reads back (an 8-bit DIB's identity palette was
-  all black). `MoveWindow`, `ChildWindowFromPoint`, `GetDialogBaseUnits`,
-  `DialogBoxIndirectParamA`, `GetWindowsDirectoryA`, `joyGetNumDevs`.
+  flips to the display for a game with no frame limiter.
+- Borland C++ programs (Creep): the system palette's middle is the last
+  realized palette (an 8-bit DIB's identity palette was all black), and
+  `DialogBoxIndirectParamA`.
 - A message box or dialog the runtime draws is presented even when no window
   has drawn yet: a program that greets with a box before its first frame
   waited on a box nobody could see, and the input to close it never came.
@@ -25,19 +22,17 @@
   (even-odd or winding), and `PtInRegion` and clipping use them.
   `SelectClipRgn` and `SelectObject` place a region in the window's device
   units, so a child window's clip lands on its own pixels.
-- `CreatePen`, `LocalReAlloc`, `lstrcmpA`/`lstrcmpiA`, `GetShortPathNameA`,
+- `CreatePen`, `LocalReAlloc`, `GetShortPathNameA`,
   `GlobalGetAtomNameA`, `GlobalFlags`, `LocalFileTimeToFileTime`,
   `GetDlgItem`, `SendDlgItemMessageA`, `GetWindowTextLengthA`,
   `GetClassNameA`, `CopyRect`, `SetRectEmpty`, `AppendMenuA`,
-  `LoadAcceleratorsA`/`TranslateAcceleratorA`, the `DeferWindowPos` trio,
-  `InvalidateRgn`, `SHGetFileInfoA` (display and type names), the MM_TEXT
+  `SHGetFileInfoA` (display and type names), the MM_TEXT
   mapping-mode calls (`SetMapMode`, the extent and viewport-origin ones,
   `LPtoDP`/`DPtoLP`), `CreateRectRgnIndirect`, `PtVisible`, `GetCharWidthA`,
   `GetTextFaceA`, and the DC getters MFC's `CDC` reads back. Printing, DDE
   and shell drag-and-drop imports have stack counts only.
 - A guest crash report prints the registers and the top of the guest stack,
   whose return addresses name the callers.
-
 - The system BUTTON, EDIT and COMBOBOX classes (`user32_controls.cpp`): push
   buttons (owner-drawn ones through `WM_DRAWITEM`), check boxes, radio buttons
   and group boxes; a one-line edit field (typing, selection, caret, `EM_*`);
@@ -65,13 +60,8 @@
   `GetMenuStringA`, `InsertMenuA`, `InsertMenuItemA`, `SetWindowsHookExA`,
   `PtInRect`, `OffsetRect`, `InflateRect`, `IsRectEmpty`, `EqualRect`,
   `GetWindowRgn`, `WinHelpA`, `WaitForInputIdle`, `CreateFontIndirectA`,
-  `EnumFontsA`, `AddFontResourceA`/`RemoveFontResourceA`, `FindResourceA`,
-  `GlobalHandle`, `SysStringLen`, `VariantChangeTypeEx`,
-  and `ImageList_AddMasked`.
-- SHLWAPI's `SHGetValueA`/`SHSetValueA` and path helpers
-  (`PathFileExistsA`, `PathRemoveArgsA`, `PathRemoveFileSpecA`,
-  `PathUnquoteSpacesA`, `PathRemoveExtensionA`), `RegisterWindowMessageA`,
-  `GetProcessVersion`, `lstrcpynA`, `CharUpperA`.
+  `EnumFontsA`, `AddFontResourceA`/`RemoveFontResourceA`, `SysStringLen`,
+  `VariantChangeTypeEx` and `ImageList_AddMasked`.
 - `[children]`: a program a game starts with `WinExec` that is a game of its
   own here (Adi 4's mini-games). In the browser the player opens it over the
   game in a frame on the same launcher, and the game's `GetModuleHandleA` of
@@ -82,13 +72,10 @@
   class's (`LoadMenuA` takes names too); a child window no longer takes the
   keyboard or activation by being created; `mciSendStringA` answers with no
   device.
-- Windows 3.1-era GDI games (Adi 4): `_lopen`, `_lcreat`, `_lread`, `_lwrite`,
-  `_llseek` and `_lclose` hand out HFILEs that fit a 16-bit variable;
-  `GetPrivateProfileStringA`, `WritePrivateProfileStringA`,
-  `GetPrivateProfileIntA`, `GlobalAddAtomA`, `GlobalFindAtomA`, `GlobalSize`,
-  `LockFile`/`UnlockFile`, `ChangeDisplaySettingsA`, `CharToOemA`/`OemToCharA`,
-  `SetBitmapBits` and Video for Windows' `DrawDib` (over `StretchDIBits`).
-- Coktel's `LoadServ.dll` (Adi 4's Internet classroom) answers with no network.
+- Windows 3.1-era GDI games (Adi 4, whose 16-bit file calls, profile and atom
+  calls and `LoadServ.dll` Internet classroom are under the Win32 calls
+  below): `UnlockFile`, `SetBitmapBits` and Video for Windows' `DrawDib`
+  (over `StretchDIBits`).
 - Legacy Direct3D replay is faster: a CPU step copies covered runs whole when
   its format matches the target's, the nearest-colour table is rebuilt only
   when the palette changes (a menu replaying a CPU step per glyph took about a
@@ -150,6 +137,29 @@
   A listing of the drive sees every disc at once, and each wildcard listing
   starts one disc further on, so a game that takes the first disc it finds
   reaches every one (Adi 4's subjects).
+- More of the Win32 calls 1990s games make: `OpenFile`, `wsprintfA`,
+  `SetKeyboardState`, `lstrcmpA`/`lstrcmpiA` (a stub's 0 matched every
+  string), `GetUserDefaultLangID`, `GlobalHandle`, `FindResourceA` with ANSI
+  names, `LoadAcceleratorsA`/`TranslateAcceleratorA`, the 16-bit file calls
+  (`_lopen`, `_lcreat`, `_lread`, `_lwrite`, `_llseek`, `_lclose`) with small
+  HFILEs,
+  `OpenFile` with `OF_CREATE` alone creating for writing, `GetFileTime`, the
+  ANSI profile and atom calls (`Get/WritePrivateProfileStringA`,
+  `GetPrivateProfileIntA`, `GlobalAddAtomA`, `GlobalFindAtomA`), `lstrcpynA`,
+  `GetWindowsDirectoryA`, `GetProcessVersion`, SHLWAPI's `SHGetValueA`/
+  `SHSetValueA` and path helpers, `MoveWindow`, the `DeferWindowPos` calls,
+  `ChildWindowFromPoint`, `GetDialogBaseUnits`, `InvalidateRgn`, `CharToOemA`/
+  `OemToCharA`, `CharUpperA` in Windows-1252, `GetClassLongA`/`SetClassLongA`,
+  `ChangeDisplaySettingsA`, `joyGetNumDevs`, `GlobalSize`, `LockFile`,
+  `RegisterWindowMessageA`, `GetExitCodeProcess` (failing: no process is ever
+  started), and a 256-colour system palette that
+  `GetSystemPaletteEntries` reads back (the twenty static colours and the last
+  realized palette). Coktel Vision's `LoadServ.dll` network client answers
+  with no network, and DirectPlay's lobby, `keybd_event`, the joystick calls
+  and `WinExec` have argument counts and no-device answers (an unknown count
+  left the stack drifting until the game faulted). `DirectPlayEnumerateA`
+  offers the TCP/IP service provider, so a game that counts providers at
+  startup goes on.
 - Presenter: `host_present_display_sync` (runtime/display_seam.h) reports, where
   the display itself drives the presenter (a browser's animation frame), the
   measured refresh period and how long the newest frame waited for the refresh

@@ -555,9 +555,14 @@ void u_SetWindowPos(X86 *c) {
 // MoveWindow(window, x, y, width, height, repaint): SetWindowPos without
 // changing the stacking or activation.
 void u_MoveWindow(X86 *c) {
-    if (Window *w = find_window(arg(c, 0)))
-        set_window_pos(c, w, 0, int32_t(arg(c, 1)), int32_t(arg(c, 2)), int32_t(arg(c, 3)),
-                       int32_t(arg(c, 4)), 0x0014 /* SWP_NOZORDER | SWP_NOACTIVATE */);
+    Window *w = find_window(arg(c, 0));
+    if (!w) {
+        set_last_error(1400); // ERROR_INVALID_WINDOW_HANDLE
+        set_eax(c, 0);
+        return;
+    }
+    set_window_pos(c, w, 0, int32_t(arg(c, 1)), int32_t(arg(c, 2)), int32_t(arg(c, 3)),
+                   int32_t(arg(c, 4)), 0x0014 /* SWP_NOZORDER | SWP_NOACTIVATE */);
     set_eax(c, 1);
 }
 // BeginDeferWindowPos / DeferWindowPos / EndDeferWindowPos: each deferred
@@ -1448,8 +1453,6 @@ void u_DestroyIcon(X86 *c) {
 void u_LoadIconA(X86 *c) {
     set_eax(c, 0x00029001);
 }
-// Accelerator tables: a handle so the game's message loop goes on, and no
-// keystroke is ever an accelerator (WM_KEYDOWN reaches the window instead).
 void u_SetCursor(X86 *c) {
     uint32_t prev = g_cursor;
     g_cursor = arg(c, 0);
