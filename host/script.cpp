@@ -42,6 +42,12 @@ const Named kKeys[] = {
     {"P", 0x19},      {"Y", 0x15},      {"N", 0x31},        {"F10", 0x44},   {"F1", 0x3b},
     {"F2", 0x3c},     {"F3", 0x3d},     {"F4", 0x3e},       {"1", 0x02},     {"2", 0x03},
     {"3", 0x04},      {"LSHIFT", 0x2a}, {"LCONTROL", 0x1d}, {"LALT", 0x38},
+    // The rest of the letters, for games that ask for a name.
+    {"Q", 0x10},      {"W", 0x11},      {"E", 0x12},        {"R", 0x13},     {"T", 0x14},
+    {"U", 0x16},      {"I", 0x17},      {"O", 0x18},        {"A", 0x1e},     {"S", 0x1f},
+    {"D", 0x20},      {"F", 0x21},      {"G", 0x22},        {"H", 0x23},     {"J", 0x24},
+    {"K", 0x25},      {"L", 0x26},      {"Z", 0x2c},        {"X", 0x2d},     {"C", 0x2e},
+    {"V", 0x2f},      {"B", 0x30},      {"M", 0x32},
 };
 const int kKeyCount = (int)(sizeof kKeys / sizeof kKeys[0]);
 

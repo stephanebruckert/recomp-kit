@@ -1680,7 +1680,7 @@ class Image(object):
     REP_PREFIX = {"rep": "REP", "repe": "REPE", "repz": "REPE",
                   "repne": "REPNE", "repnz": "REPNE"}
     #: Mnemonics capstone spells differently from the listing grammar.
-    MNEM_ALIAS = {"POPAL": "POPAD", "PUSHAL": "PUSHAD",
+    MNEM_ALIAS = {"POPAL": "POPAD", "PUSHAL": "PUSHAD", "POPAW": "POPA", "PUSHAW": "PUSHA",
                   "POPFL": "POPFD", "PUSHFL": "PUSHFD",
                   "CWTL": "CWDE", "CLTD": "CDQ", "CBTW": "CBW",
                   "IRETD": "IRET"}
@@ -2967,7 +2967,7 @@ class Translator(object):
                 writes.update(o.reg for o in ops if o.kind == "reg")
                 if m == "CMPXCHG":
                     writes.add(R_EAX)
-            elif m in ("PUSHAD", "PUSHFD", "PUSHF", "POPFD", "POPF"):
+            elif m in ("PUSHAD", "PUSHA", "PUSHFD", "PUSHF", "POPFD", "POPF"):
                 writes.add(R_ESP)
             elif m == "LEAVE":
                 writes.update((R_ESP, R_EBP))
@@ -2990,8 +2990,8 @@ class Translator(object):
             adjustment = None
             if m in ("PUSH", "POP"):
                 adjustment = operand_size(ops, hint=32) // 8 * (-1 if m == "PUSH" else 1)
-            elif m in ("PUSHAD", "PUSHFD", "PUSHF", "POPFD", "POPF"):
-                adjustment = {"PUSHAD": -32, "PUSHFD": -4, "PUSHF": -2,
+            elif m in ("PUSHAD", "PUSHA", "PUSHFD", "PUSHF", "POPFD", "POPF"):
+                adjustment = {"PUSHAD": -32, "PUSHA": -16, "PUSHFD": -4, "PUSHF": -2,
                               "POPFD": 4, "POPF": 2}[m]
             elif m == "RET":
                 adjustment = 4 + (parse_imm(ins.ops[0]) if ins.ops else 0)
@@ -4511,6 +4511,10 @@ class Translator(object):
             return L
 
         if m == "POP":
+            if ops and ops[0].kind == "sreg":
+                # POP DS/ES/FS/GS: a 32-bit pop whose selector means nothing in
+                # the flat model (hand-written blitters save ES around a REP).
+                return ["c->r[4] += 4;"]
             size = operand_size(ops, hint=32)
             if size == 16:
                 L.append("uint32_t v_ = rd16(c->r[4]); c->r[4] += 2;")
@@ -4530,6 +4534,10 @@ class Translator(object):
             return ["x86_pushad(c);"]
         if m == "POPAD":
             return ["x86_popad(c);"]
+        if m == "PUSHA":
+            return ["x86_pusha16(c);"]
+        if m == "POPA":
+            return ["x86_popa16(c);"]
         if m == "PUSHFD":
             return ["c->r[4] -= 4; wr32(c->r[4], x86_get_eflags(c));"]
         if m == "POPFD":

@@ -77,8 +77,32 @@ async function start() {
   device.lost.then((info) => status(`The graphics device was lost: ${info.message}`, true));
   device.addEventListener("uncapturederror", (e) => console.error("WebGPU:", e.error.message));
 
+  // [children]: a program this game starts is another game on the launcher,
+  // opened over this one in a frame (as the started program's window lay over
+  // the one that started it); the game keeps running behind and is told when
+  // it quits. A page opened that way is marked ?child=1 and reports its exit.
+  const startedBy = new URLSearchParams(location.search).has("child") && window.parent !== window;
+  let childFrame = null;
+  window.addEventListener("message", (e) => {
+    if (e.origin !== location.origin || !e.data || e.data.recompChildExit !== true || !childFrame) return;
+    childFrame.remove();
+    childFrame = null;
+    if (Module._recomp_web_child_exited) Module._recomp_web_child_exited();
+    canvas.focus();
+  });
+
   const Module = {
     canvas,
+    recompLaunchChild(child, args) {
+      if (childFrame || !/^[a-z0-9-]+$/.test(child)) return false;
+      childFrame = document.createElement("iframe");
+      childFrame.className = "child-game";
+      childFrame.allow = "autoplay; fullscreen; gamepad";
+      childFrame.src = `../${child}/?source=${encodeURIComponent(window.recompSource || "stream")}&child=1`;
+      document.body.append(childFrame);
+      childFrame.focus();
+      return true;
+    },
     preinitializedWebGPUDevice: device,
     noInitialRun: true,
     // The build stamp keeps a cached module, Wasm or data file from an older
@@ -93,6 +117,11 @@ async function start() {
     // this page with the last error it logged: "could not start" before its
     // window was shown, "has crashed" after.
     onGameExit(code) {
+      // A game opened by another one ([children]) goes back to that game.
+      if (startedBy) {
+        window.parent.postMessage({ recompChildExit: true }, location.origin);
+        return;
+      }
       if (code === 0) {
         status("The game has quit. Returning to the launcher…");
         location.assign("../");

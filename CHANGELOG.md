@@ -13,6 +13,47 @@
   RDTSC now runs at 1 GHz on the microsecond clock: Incoming times it against
   QueryPerformanceCounter over 100 us, measured 133 MHz on the old
   millisecond counter and ran its frame-scaled game 7.5 times too fast.
+- FFmpeg decodes MPEG-1/2 video and MP2 in MPEG program streams, so DirectX
+  Media films in .mpg play (Mission Nutrition's logos and intro).
+- The translator pops segment registers (`POP ES` and the like: 4 bytes,
+  nothing loaded). SHLWAPI's `SHGetValueA`/`SHSetValueA` and path helpers
+  (`PathFileExistsA`, `PathRemoveArgsA`, `PathRemoveFileSpecA`,
+  `PathUnquoteSpacesA`, `PathRemoveExtensionA`), `DirectSoundEnumerateA`,
+  `RegisterWindowMessageA`, `GetProcessVersion`, `lstrcpynA`, `CharUpperA`.
+- `[children]`: a program a game starts with `WinExec` that is a game of its
+  own here (Adi 4's mini-games). In the browser the player opens it over the
+  game in a frame on the same launcher, and the game's `GetModuleHandleA` of
+  the program answers until it quits; other hosts start nothing, as before.
+- GDI: RLE8 and RLE4 bitmaps decode (resources and files); `LoadBitmapA` and
+  `LoadImageA` (bitmaps by name or from a .bmp file, icons, cursors);
+  `InitCommonControls(Ex)`; a top-level window created without a menu gets its
+  class's (`LoadMenuA` takes names too); a child window no longer takes the
+  keyboard or activation by being created; `mciSendStringA` answers with no
+  device.
+- Web streaming: `[web] on_demand` names folders of the install the background
+  download skips (`on-demand.txt` beside the manifest); the game still reads
+  them, fetched as it opens them and kept. Adi 4's subject discs: 4.4 GB
+  fetched disc by disc instead of before play.
+- `[setup] discs`: a game on several discs keeps each disc's contents in a
+  folder inside the install. A path on a `cd_drives` letter reads the disc in
+  the drive first, then the install, and a file only other discs hold puts one
+  of them in the drive (the one sharing the most names with the disc already
+  in, for a course split over two discs).
+- Windows 3.1-era GDI games (Adi 4): the translator handles the 16-bit
+  `PUSHA`/`POPA` (66 60, 66 61); `_lopen`, `_lcreat`, `_lread`, `_lwrite`,
+  `_llseek` and `_lclose` hand out HFILEs that fit a 16-bit variable;
+  `GetPrivateProfileStringA`, `WritePrivateProfileStringA`,
+  `GetPrivateProfileIntA`, `GlobalAddAtomA`, `GlobalFindAtomA`, `GlobalSize`,
+  `LockFile`/`UnlockFile`, `ChangeDisplaySettingsA`, `CharToOemA`/`OemToCharA`,
+  `SetBitmapBits` and Video for Windows' `DrawDib` (over `StretchDIBits`).
+- waveOut: `CALLBACK_FUNCTION` (WOM_OPEN, WOM_DONE, WOM_CLOSE, delivered on the
+  guest thread at the next waveOut call or frame pump), a looping header
+  (`WHDR_BEGINLOOP|WHDR_ENDLOOP`, more than one loop) played as a ring copied
+  again from guest memory at every pump, `waveOutGetVolume` and
+  `waveOutGetDevCapsA`. The smoke host counts ring writes towards its loudest
+  sample.
+- Coktel's `LoadServ.dll` (Adi 4's Internet classroom) answers with no network.
+
 - Presenter: `host_present_display_sync` (runtime/display_seam.h) reports, where
   the display itself drives the presenter (a browser's animation frame), the
   measured refresh period and how long the newest frame waited for the refresh

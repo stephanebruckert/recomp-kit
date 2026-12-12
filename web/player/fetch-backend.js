@@ -74,8 +74,14 @@ addToLibrary({
         const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(base + '\n' + text)));
         const key = Array.from(digest.subarray(0, 12), b => b.toString(16).padStart(2, '0')).join('');
         const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('stream-cache', { create: true });
-        for await (const name of root.keys())
-          if (name !== key) await root.removeEntry(name, { recursive: true }).catch(() => {});
+        // Only this game's earlier caches go: a launcher serving several games
+        // keeps one cache per game, each marked with its base URL (base.txt).
+        for await (const [name, handle] of root.entries()) {
+          if (name === key || handle.kind !== 'directory') continue;
+          let owner = null;
+          try { owner = await (await (await handle.getFileHandle('base.txt')).getFile()).text(); } catch {}
+          if (owner === null || owner === base) await root.removeEntry(name, { recursive: true }).catch(() => {});
+        }
         disk = await root.getDirectoryHandle(key, { create: true });
         for await (const [name, handle] of disk.entries())
           if (name === 'base.txt') continue;
@@ -326,6 +332,14 @@ addToLibrary({
         manifest.byName.set(path.toLowerCase(), [path, size]);
         manifest.sizes.set(path, size);
       }
+      // Folders the background fill leaves alone (on-demand.txt beside the
+      // manifest, [web] on_demand); a game reads them as it needs them.
+      manifest.onDemand = [];
+      try {
+        const listed = await fetch(info.base + '/on-demand.txt', { cache: 'no-cache' });
+        if (listed.ok)
+          manifest.onDemand = (await listed.text()).split('\n').map(s => s.trim().toLowerCase()).filter(Boolean);
+      } catch {}
       ready = openCache(text, info.base).then(() => { setTimeout(fill, 0); setInterval(report, 30000); });
       return manifest;
     }
@@ -403,9 +417,11 @@ addToLibrary({
     const touched = new Set();
     async function fill() {
       if (!disk || !manifest) return;
+      const onDemand = path => manifest.onDemand.some(folder => path.toLowerCase().startsWith(folder));
+      const filling = manifest.files.filter(([path]) => !onDemand(path));
       try {
         const estimate = navigator.storage.estimate ? await navigator.storage.estimate() : null;
-        const total = manifest.files.reduce((sum, [, size]) => sum + size, 0);
+        const total = filling.reduce((sum, [, size]) => sum + size, 0);
         if (estimate && estimate.quota - estimate.usage < total * 1.05) {
           console.warn('[stream] not enough browser storage to keep the whole installation; streaming on demand only');
           return;
@@ -413,7 +429,7 @@ addToLibrary({
       } catch {}
       const files = new Map();
       let filled = 0, total = 0;
-      for (const [path, size] of manifest.files) {
+      for (const [path, size] of filling) {
         const step = span(size), count = Math.max(1, Math.ceil(size / step));
         files.set(path, { path, size, count, cursor: 0 });
         for (let index = 0; index < count; ++index) {

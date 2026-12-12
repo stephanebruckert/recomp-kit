@@ -26,6 +26,48 @@
 // ---------------------------------------------------------------------------
 // Clock
 // ---------------------------------------------------------------------------
+std::string normalised_relative(const std::string &guest_path);
+// [children] (game.toml): pairs of a program path, lower case and '/'
+// separated as normalised_relative gives it, and the id of the game it is.
+static const char *const k_children[] = RECOMP_CHILDREN;
+static std::string lower_ascii(std::string s) {
+    for (char &ch : s)
+        ch = (char)tolower((unsigned char)ch);
+    return s;
+}
+static const char *child_for_program(const std::string &program) {
+    const std::string rel = lower_ascii(normalised_relative(program));
+    for (size_t i = 0; k_children[i] && k_children[i + 1]; i += 2)
+        if (rel == k_children[i])
+            return k_children[i + 1];
+    return nullptr;
+}
+extern "C" __attribute__((weak)) int host_launch_child(const char *, const char *) {
+    return 0;
+}
+extern "C" __attribute__((weak)) int host_child_running(const char *) {
+    return 0;
+}
+// GetModuleHandle of a running child's program (its file name, with or
+// without .EXE): a handle of its own, so a game that waits for the program it
+// started to unload sees it there until the host says it has quit.
+uint32_t child_module_handle(const std::string &module_name) {
+    std::string want = lower_ascii(module_name);
+    size_t slash = want.find_last_of("\\/");
+    if (slash != std::string::npos)
+        want = want.substr(slash + 1);
+    if (want.find('.') == std::string::npos)
+        want += ".exe";
+    for (size_t i = 0; k_children[i] && k_children[i + 1]; i += 2) {
+        std::string path = k_children[i];
+        std::string base = path.substr(path.find_last_of('/') + 1);
+        if (base == want && host_child_running(k_children[i + 1]))
+            return 0x7e000000u + uint32_t(i / 2) * 0x10000u;
+    }
+    return 0;
+}
+
+
 namespace {
 // Atomic: set by the first read, and a guest thread running free reads it as well
 // (host_millis_quiet).
@@ -863,6 +905,102 @@ void a_RegCreateKeyExW(X86 *c) {
 void a_RegQueryValueExA(X86 *c) {
     reg_query(c, gm_str(arg(c, 1), 256), false);
 }
+// SHLWAPI's registry helpers: open (or create) the key, read or write one
+// value and close it, through the ADVAPI32 calls above on a scratch frame.
+static uint32_t reg_call(X86 *c, void (*fn)(X86 *), std::initializer_list<uint32_t> args) {
+    X86 t = *c;
+    t.r[R_ESP] = c->r[R_ESP] - 96;
+    uint32_t at = t.r[R_ESP] + 4;
+    for (uint32_t a : args) {
+        wr32(at, a);
+        at += 4;
+    }
+    fn(&t);
+    return t.r[R_EAX];
+}
+void a_RegOpenKeyExA(X86 *c);
+void a_RegCloseKey(X86 *c);
+void a_RegSetValueExA(X86 *c);
+// SHGetValueA(hkey, subkey, value, &type, data, &size)
+void s_SHGetValueA(X86 *c) {
+    uint32_t key = heap_alloc(4, true);
+    uint32_t rc = key ? reg_call(c, a_RegOpenKeyExA, {arg(c, 0), arg(c, 1), 0, 0x20019u, key}) : 8;
+    if (rc == 0) {
+        rc = reg_call(c, a_RegQueryValueExA, {rd32(key), arg(c, 2), 0, arg(c, 3), arg(c, 4), arg(c, 5)});
+        reg_call(c, a_RegCloseKey, {rd32(key)});
+    }
+    if (key)
+        heap_free(key);
+    set_eax(c, rc);
+}
+// SHSetValueA(hkey, subkey, value, type, data, size)
+void s_SHSetValueA(X86 *c) {
+    uint32_t key = heap_alloc(4, true);
+    uint32_t rc = key ? reg_call(c, a_RegCreateKeyExA, {arg(c, 0), arg(c, 1), 0, 0, 0, 0xf003fu, 0, key, 0}) : 8;
+    if (rc == 0) {
+        rc = reg_call(c, a_RegSetValueExA, {rd32(key), arg(c, 2), 0, arg(c, 3), arg(c, 4), arg(c, 5)});
+        reg_call(c, a_RegCloseKey, {rd32(key)});
+    }
+    if (key)
+        heap_free(key);
+    set_eax(c, rc);
+}
+// SHLWAPI's path helpers on a guest string, edited in place as Windows does.
+void s_PathFileExistsA(X86 *c) {
+    uint32_t p = arg(c, 0);
+    set_eax(c, p && !win32_host_path_op(gm_str(p), WIN32_FILE_READ).empty() ? 1 : 0);
+}
+void s_PathRemoveArgsA(X86 *c) {
+    uint32_t p = arg(c, 0);
+    if (!p)
+        return;
+    std::string s = gm_str(p);
+    bool quoted = false;
+    size_t i = 0;
+    for (; i < s.size(); ++i) {
+        if (s[i] == '"')
+            quoted = !quoted;
+        else if (s[i] == ' ' && !quoted)
+            break;
+    }
+    while (i > 0 && s[i - 1] == ' ')
+        --i;
+    wr8(p + uint32_t(i), 0);
+}
+void s_PathRemoveFileSpecA(X86 *c) {
+    uint32_t p = arg(c, 0);
+    std::string s = p ? gm_str(p) : std::string();
+    size_t slash = s.find_last_of('\\');
+    if (slash == std::string::npos) {
+        set_eax(c, s.empty() ? 0 : (wr8(p, 0), 1));
+        return;
+    }
+    // Keep the root's backslash: "C:\x" becomes "C:\", "\x" becomes "\".
+    size_t cut = (slash == 2 && s.size() > 1 && s[1] == ':') || slash == 0 ? slash + 1 : slash;
+    if (cut >= s.size()) {
+        set_eax(c, 0);
+        return;
+    }
+    wr8(p + uint32_t(cut), 0);
+    set_eax(c, 1);
+}
+void s_PathUnquoteSpacesA(X86 *c) {
+    uint32_t p = arg(c, 0);
+    std::string s = p ? gm_str(p) : std::string();
+    if (s.size() >= 2 && s.front() == '"' && s.back() == '"')
+        gm_put_str(p, s.substr(1, s.size() - 2).c_str(), uint32_t(s.size()));
+}
+void s_PathRemoveExtensionA(X86 *c) {
+    uint32_t p = arg(c, 0);
+    std::string s = p ? gm_str(p) : std::string();
+    size_t dot = s.find_last_of('.'), slash = s.find_last_of('\\');
+    if (dot != std::string::npos && (slash == std::string::npos || dot > slash))
+        wr8(p + uint32_t(dot), 0);
+}
+void k_GetProcessVersion(X86 *c) {
+    set_eax(c, 0x00040000); // Windows 4.0, which the games of the time expect
+}
+
 void a_RegQueryValueExW(X86 *c) {
     reg_query(c, gm_wstr(arg(c, 1)), true);
 }
@@ -1440,7 +1578,37 @@ void m_joy_unplugged(X86 *c) {
     set_eax(c, 167); // JOYERR_UNPLUGGED
 }
 
+void m_mci_no_device(X86 *c) {
+    set_eax(c, 275); // MCIERR_INVALID_DEVICE_NAME
+}
+
+// WinExec(command line, show): a [children] program is started by the host
+// beside the game; anything else is not found, as before.
 void m_WinExec(X86 *c) {
+    std::string line = gm_str(arg(c, 0)), program, args;
+    size_t at = 0;
+    while (at < line.size() && line[at] == ' ')
+        ++at;
+    if (at < line.size() && line[at] == '"') {
+        size_t end = line.find('"', at + 1);
+        program = line.substr(at + 1, end == std::string::npos ? std::string::npos : end - at - 1);
+        at = end == std::string::npos ? line.size() : end + 1;
+    } else {
+        size_t end = line.find(' ', at);
+        program = line.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? line.size() : end;
+    }
+    while (at < line.size() && line[at] == ' ')
+        ++at;
+    args = line.substr(at);
+    const char *child = program.empty() ? nullptr : child_for_program(program);
+    if (child && host_launch_child(child, args.c_str())) {
+        LOGW("WinExec(%s): started %s", line.c_str(), child);
+        set_eax(c, 33); // above 31: started
+        return;
+    }
+    if (child)
+        LOGW("WinExec(%s): %s is a game of its own, but this host cannot start it", line.c_str(), child);
     set_eax(c, 2); // ERROR_FILE_NOT_FOUND
 }
 
@@ -2340,6 +2508,14 @@ const ImportShim g_misc_shims[] = {
     {"ADVAPI32.dll", "RegCreateKeyA", 3, a_RegCreateKeyA},
     {"ADVAPI32.dll", "RegCloseKey", 1, a_RegCloseKey},
     {"ADVAPI32.dll", "RegQueryValueExA", 6, a_RegQueryValueExA},
+    {"SHLWAPI.dll", "SHGetValueA", 6, s_SHGetValueA},
+    {"SHLWAPI.dll", "SHSetValueA", 6, s_SHSetValueA},
+    {"SHLWAPI.dll", "PathFileExistsA", 1, s_PathFileExistsA},
+    {"SHLWAPI.dll", "PathRemoveArgsA", 1, s_PathRemoveArgsA},
+    {"SHLWAPI.dll", "PathRemoveFileSpecA", 1, s_PathRemoveFileSpecA},
+    {"SHLWAPI.dll", "PathUnquoteSpacesA", 1, s_PathUnquoteSpacesA},
+    {"SHLWAPI.dll", "PathRemoveExtensionA", 1, s_PathRemoveExtensionA},
+    {"KERNEL32.dll", "GetProcessVersion", 1, k_GetProcessVersion},
     {"ADVAPI32.dll", "RegSetValueExA", 6, a_RegSetValueExA},
     {"ADVAPI32.dll", "RegOpenKeyExW", 5, a_RegOpenKeyExW},
     {"ADVAPI32.dll", "RegCreateKeyExW", 9, a_RegCreateKeyExW},
@@ -2486,8 +2662,25 @@ const ImportShim g_misc_shims[] = {
     {"WINMM.dll", "joyGetPosEx", 2, m_joy_unplugged},
     {"WINMM.dll", "joyGetPos", 2, m_joy_unplugged},
     {"WINMM.dll", "mciGetDeviceIDA", 1, nullptr},
+    // No MCI devices yet: a command string is answered with no device, so a
+    // game that plays its MIDI music through MCI goes on silently.
+    {"WINMM.dll", "mciSendStringA", 4, m_mci_no_device},
     {"KERNEL32.dll", "WinExec", 2, m_WinExec},
     {"KERNEL32.dll", "GetExitCodeProcess", 2, m_GetExitCodeProcess},
+    // Coktel's LoadServ.dll (Adi 4): the Internet classroom's client, here with
+    // no network. Init reports failure and DLL_NEW makes no client, so the
+    // game keeps its Internet screens closed. Init/DLL_NEW/DLL_DELETE are
+    // cdecl; the CWinetCltTcp methods are thiscall.
+    {"LoadServ.dll", "InitWinet", ARGC_CDECL, nullptr},
+    {"LoadServ.dll", "InitSystem421", ARGC_CDECL, nullptr},
+    {"LoadServ.dll", "ReleaseWinet", 0, nullptr},
+    {"LoadServ.dll", "ReleaseSystem421", 0, nullptr},
+    {"LoadServ.dll", "?DLL_NEW@CWinetCltTcp@@SAPAV1@HPBDPAXH@Z", ARGC_CDECL, nullptr},
+    {"LoadServ.dll", "?DLL_DELETE@CWinetCltTcp@@SAXPAV1@@Z", ARGC_CDECL, nullptr},
+    {"LoadServ.dll", "?Send@CWinetCltTcp@@QAEJPAUSProtocolClient@@@Z", 1, nullptr},
+    {"LoadServ.dll", "?Close@CWinetCltTcp@@QAEJXZ", 0, nullptr},
+    {"LoadServ.dll", "?Connection@CWinetCltTcp@@QAEJPBDGJJ@Z", 4, nullptr},
+    {"LoadServ.dll", "?Run@CWinetCltTcp@@QAEJXZ", 0, nullptr},
     // Wave in and out: the audio task owns the behaviour; these keep the
     // stack balanced until it lands.
     {"WINMM.dll", "waveOutGetNumDevs", 0, nullptr},

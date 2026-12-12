@@ -36,6 +36,13 @@ std::set<uint32_t> destroying;
 } // namespace
 void window_created(uint32_t hwnd) {
     z_order.push_back(hwnd);
+    // A child never takes activation or the keyboard by being created. A
+    // window's WM_CREATE often makes its children before it is recorded
+    // itself, and the first child then kept every key press (AvRoids' status
+    // line took the keys meant for the game).
+    const Window *w = find_window(hwnd);
+    if (w && w->parent)
+        return;
     if (!active)
         active = hwnd;
     if (!focus)
@@ -1087,19 +1094,8 @@ uint32_t build_menu(uint32_t &p, uint32_t end) {
     return menu;
 }
 void load_menu(X86 *c) {
-    uint32_t name = arg(c, 1), entry = 0, size = 0, data = 0;
-    std::string why;
-    if (name > 0xffff)
-        why = "named menus are not supported: " + gm_str(name);
-    else if ((entry = resource_find(4, name, &why)))
-        data = resource_data(entry, &size, &why);
-    if (!data || size < 4 || rd16(data) != 0) {
-        LOGV("LoadMenuA(%u): %s", name, why.empty() ? "not a version 0 menu template" : why.c_str());
-        set_eax(c, 0);
-        return;
-    }
-    uint32_t p = data + 4 + rd16(data + 2);
-    set_eax(c, build_menu(p, data + size));
+    uint32_t name = arg(c, 1);
+    set_eax(c, name > 0xffff ? load_menu_resource(0, gm_str(name)) : load_menu_resource(name, ""));
 }
 // ModifyMenuA: replace one item in place, as InsertMenu would build it.
 void modify_menu(X86 *c) {
@@ -1236,6 +1232,27 @@ void close_menu() {
 } // namespace
 
 namespace user32 {
+uint32_t load_menu_resource(uint32_t id, const std::string &name) {
+    uint32_t key = id, entry = 0, size = 0, data = 0;
+    std::string why;
+    if (!id) { // resource names are UTF-16
+        key = heap_alloc(uint32_t(name.size() + 1) * 2, true);
+        if (!key)
+            return 0;
+        gm_put_wstr(key, name, uint32_t(name.size() + 1));
+    }
+    if ((entry = resource_find(4, key, &why)))
+        data = resource_data(entry, &size, &why);
+    if (!id)
+        heap_free(key);
+    if (!data || size < 4 || rd16(data) != 0) {
+        LOGV("LoadMenuA(%s): %s", id ? std::to_string(id).c_str() : name.c_str(),
+             why.empty() ? "not a version 0 menu template" : why.c_str());
+        return 0;
+    }
+    uint32_t p = data + 4 + rd16(data + 2);
+    return build_menu(p, data + size);
+}
 int menu_bar_height(const Window *w) {
     return w && !w->parent && w->menu && menus.count(w->menu) && !menus[w->menu].items.empty()
                ? kBar
@@ -1812,6 +1829,15 @@ void register_clipboard(X86 *c) {
 void register_message(X86 *c) {
     set_eax(c, register_name(window_messages, arg(c, 0)));
 }
+void register_message_a(X86 *c) {
+    std::string name = arg(c, 0) ? gm_str(arg(c, 0)) : std::string();
+    uint32_t w = heap_alloc(uint32_t(name.size() + 1) * 2, true);
+    if (w)
+        gm_put_wstr(w, name, uint32_t(name.size() + 1));
+    set_eax(c, w ? register_name(window_messages, w) : 0);
+    if (w)
+        heap_free(w);
+}
 void open_clipboard(X86 *c) {
     bool ok = !clipboard_open;
     if (ok)
@@ -2217,6 +2243,7 @@ const ImportShim shims[] = {
     U("SetClipboardData", 2, set_clipboard),
     U("RegisterClipboardFormatW", 1, register_clipboard),
     U("RegisterWindowMessageW", 1, register_message),
+    U("RegisterWindowMessageA", 1, register_message_a),
     U("SetWindowsHookExW", 4, set_hook),
     U("UnhookWindowsHookEx", 1, unhook),
     U("CallNextHookEx", 4, zero),

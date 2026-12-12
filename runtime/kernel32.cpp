@@ -34,6 +34,7 @@
 
 #include <atomic>
 #include <map>
+#include <set>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -423,10 +424,78 @@ static std::string resolve_in_game_dir(const std::vector<std::string> &norm, boo
     return os_path_is_within(g_game_dir.c_str(), host.c_str()) ? host : std::string();
 }
 
+// [setup] discs: a game on several discs, each disc's contents in a folder of
+// its own inside the install. A path on a cd_drives letter reads the disc in
+// the drive first, then the install itself. A file that only other discs hold
+// puts one of them in the drive, as a player does when the game asks for a
+// disc: of several, the one sharing the most file names with the disc already
+// in (its other half: Adi 4's English course spans two discs whose videos have
+// one name), else the first listed. Nothing is in the drive at start.
+static const char *const k_discs[] = RECOMP_CD_DISCS;
+static const int k_disc_count = int(sizeof k_discs / sizeof k_discs[0]) - 1;
+static int g_disc = -1;
+static std::string host_path_for(const std::vector<std::string> &norm, int op);
+
+static bool on_cd_drive(const std::string &guest_path) {
+    return k_disc_count > 0 && guest_path.size() >= 2 && guest_path[1] == ':' &&
+           strchr(RECOMP_CD_DRIVES, toupper((unsigned char)guest_path[0])) != nullptr;
+}
+static std::vector<std::string> on_disc(int disc, const std::vector<std::string> &norm) {
+    std::vector<std::string> out = split_path(k_discs[disc]);
+    out.insert(out.end(), norm.begin(), norm.end());
+    return out;
+}
+// The lower-case names at the top of a disc, for telling a disc's other half.
+static const std::map<std::string, std::string> *disc_names(int disc) {
+    static std::map<int, std::map<std::string, std::string>> cache;
+    auto it = cache.find(disc);
+    if (it == cache.end()) {
+        std::string host = host_path_for(split_path(k_discs[disc]), WIN32_FILE_READ);
+        it = cache.emplace(disc, host.empty() ? std::map<std::string, std::string>() : listing(host))
+                 .first;
+    }
+    return &it->second;
+}
+static int shared_names(int a, int b) {
+    int n = 0;
+    const auto *other = disc_names(b);
+    for (const auto &kv : *disc_names(a))
+        n += other->count(kv.first) ? 1 : 0;
+    return n;
+}
+
 std::string win32_host_path_op(const std::string &guest_path, int op) {
     if (guest_path.empty())
         return std::string();
     std::vector<std::string> norm = normalise_components(guest_path);
+    if (on_cd_drive(guest_path) && (op == WIN32_FILE_READ || op == WIN32_FILE_LIST)) {
+        // Existence is asked as a read: a listing resolves whether or not the
+        // folder is there.
+        if (g_disc >= 0 && !host_path_for(on_disc(g_disc, norm), WIN32_FILE_READ).empty())
+            return host_path_for(on_disc(g_disc, norm), op);
+        if (norm.empty() || !host_path_for(norm, WIN32_FILE_READ).empty())
+            return host_path_for(norm, op);
+        int best = -1, best_score = -1;
+        for (int d = 0; d < k_disc_count; ++d) {
+            if (d == g_disc || host_path_for(on_disc(d, norm), WIN32_FILE_READ).empty())
+                continue;
+            int score = g_disc >= 0 ? shared_names(d, g_disc) : 0;
+            if (score > best_score) {
+                best = d;
+                best_score = score;
+            }
+        }
+        if (best < 0)
+            return host_path_for(norm, op);
+        LOGW("disc: %s is now in drive %c: (for %s)", k_discs[best], RECOMP_CD_DRIVES[0],
+             guest_path.c_str());
+        g_disc = best;
+        return host_path_for(on_disc(best, norm), op);
+    }
+    return host_path_for(norm, op);
+}
+
+static std::string host_path_for(const std::vector<std::string> &norm, int op) {
     if (g_file_resolve) {
         std::string rel = serialise_relative(norm);
         char out[1024];
@@ -709,6 +778,9 @@ void k_GlobalReAlloc(X86 *c) {
 }
 void k_GlobalFree(X86 *c) {
     set_eax(c, heap_free(arg(c, 0)) ? 0 : arg(c, 0));
+}
+void k_GlobalSize(X86 *c) {
+    set_eax(c, heap_size(arg(c, 0)));
 }
 void k_GlobalLock(X86 *c) {
     set_eax(c, arg(c, 0));
@@ -1045,6 +1117,110 @@ void k_OpenFile(X86 *c) {
     set_eax(c, h);
 }
 
+// The 16-bit file calls Win32 kept (_lopen, _lcreat, _lread, _lwrite,
+// _llseek, _lclose): each runs the Win32 call it stands for on a scratch frame
+// below the guest stack, as OpenFile does. Code ported from Windows 3.1 keeps
+// an HFILE in a 16-bit variable (Adi 4 sign-extends it from a word), so these
+// hand out small numbers, 0x100 up, that stand for the Win32 handles; a number
+// that is not one of them is taken as a Win32 handle.
+static std::map<uint32_t, uint32_t> &hfiles() {
+    static std::map<uint32_t, uint32_t> m; // HFILE -> Win32 handle
+    return m;
+}
+static uint32_t hfile_from(uint32_t handle) {
+    if (handle == INVALID_HANDLE_VALUE_)
+        return 0xffffffffu; // HFILE_ERROR
+    auto &m = hfiles();
+    for (uint32_t h = 0x100; h < 0x7fff; ++h)
+        if (!m.count(h)) {
+            m[h] = handle;
+            return h;
+        }
+    return handle;
+}
+static uint32_t hfile_handle(uint32_t hfile) {
+    auto it = hfiles().find(hfile);
+    return it == hfiles().end() ? hfile : it->second;
+}
+static uint32_t file_call(X86 *c, void (*fn)(X86 *), std::initializer_list<uint32_t> args) {
+    X86 t = *c;
+    t.r[R_ESP] = c->r[R_ESP] - 64;
+    uint32_t at = t.r[R_ESP] + 4;
+    for (uint32_t a : args) {
+        wr32(at, a);
+        at += 4;
+    }
+    fn(&t);
+    return t.r[R_EAX];
+}
+void k__lopen(X86 *c) {
+    uint32_t mode = arg(c, 1) & 3;
+    uint32_t access = mode == 1 ? 0x40000000u : mode == 2 ? 0xc0000000u : 0x80000000u;
+    set_eax(c, hfile_from(file_call(c, k_CreateFileA,
+                                    {arg(c, 0), access, 3, 0, 3 /* OPEN_EXISTING */, 0x80, 0})));
+}
+void k__lcreat(X86 *c) {
+    set_eax(c, hfile_from(file_call(c, k_CreateFileA,
+                                    {arg(c, 0), 0xc0000000u, 3, 0, 2 /* CREATE_ALWAYS */,
+                                     arg(c, 1) ? arg(c, 1) : 0x80, 0})));
+}
+static void l_read_write(X86 *c, void (*fn)(X86 *)) {
+    uint32_t done = heap_alloc(4, true);
+    uint32_t ok = file_call(c, fn, {hfile_handle(arg(c, 0)), arg(c, 1), arg(c, 2), done, 0});
+    uint32_t n = done ? rd32(done) : 0;
+    if (done)
+        heap_free(done);
+    set_eax(c, ok ? n : 0xffffffffu);
+}
+void k__lread(X86 *c) {
+    l_read_write(c, k_ReadFile);
+}
+void k__lwrite(X86 *c) {
+    l_read_write(c, k_WriteFile);
+}
+void k__llseek(X86 *c) {
+    set_eax(c, file_call(c, k_SetFilePointer, {hfile_handle(arg(c, 0)), arg(c, 1), 0, arg(c, 2)}));
+}
+void k__lclose(X86 *c) {
+    uint32_t hfile = arg(c, 0), ok = file_call(c, k_CloseHandle, {hfile_handle(hfile)});
+    hfiles().erase(hfile);
+    set_eax(c, ok ? 0 : 0xffffffffu);
+}
+
+// GetFileTime(file, created, accessed, written): the host file's times; any
+// of the three pointers may be null.
+void k_GetFileTime(X86 *c) {
+    HObj *o = handle_get(arg(c, 0), H_FILE);
+    OsStat st{};
+    if (!o || os_fd_stat(o->fd, &st) != 0) {
+        set_last_error(ERROR_INVALID_HANDLE_);
+        set_eax(c, 0);
+        return;
+    }
+    const int64_t times[3] = {st.ctime, st.atime, st.mtime};
+    for (int i = 0; i < 3; i++)
+        if (arg(c, 1 + i) && gm_valid(arg(c, 1 + i), 8))
+            put_filetime(arg(c, 1 + i), times[i]);
+    set_eax(c, 1);
+}
+
+// lstrcpynA(dst, src, n): at most n-1 bytes and a terminator; returns dst.
+void k_lstrcpynA(X86 *c) {
+    uint32_t dst = arg(c, 0), src = arg(c, 1), n = arg(c, 2);
+    if (!dst || !src || !n) {
+        set_eax(c, n ? 0 : dst);
+        return;
+    }
+    std::string s = gm_str(src, n);
+    gm_put_str(dst, s.c_str(), n);
+    set_eax(c, dst);
+}
+
+// LockFile/UnlockFile: one process owns the files, so every byte range locks.
+void k_LockFile(X86 *c) {
+    set_eax(c, handle_get(arg(c, 0), H_FILE) ? 1 : 0);
+}
+
 void k_FlushFileBuffers(X86 *c) {
     HObj *o = handle_get(arg(c, 0), H_FILE);
     if (o)
@@ -1225,6 +1401,10 @@ void k_GetModuleHandleA(X86 *c) {
     uint32_t p = arg(c, 0);
     if (!p) {
         set_eax(c, IMAGE_BASE);
+        return;
+    }
+    if (uint32_t child = child_module_handle(gm_str(p))) {
+        set_eax(c, child);
         return;
     }
     get_module_handle_named(c, gm_str(p));
@@ -5374,43 +5554,78 @@ void find_first_named(X86 *c, const std::string &pattern, bool wide) {
     }
     uint32_t h = handle_new(H_FIND);
     HObj &o = handles()[h];
+    std::set<std::string> seen; // lower-case names already matched
 
-    if (g_file_list) {
-        // The lister is given the SAME normalised relative directory a file
-        // open would produce, so a listing and an open agree about what path
-        // they are talking about.
-        // The same serializer the resolver uses, so the root is "" on both
-        // sides rather than "." on one of them.
-        std::string rel = normalised_relative(dirpart);
-        struct Ctx {
-            HObj *o;
-            const char *leaf;
-        } ctx{&o, leaf.c_str()};
-        g_file_list(
-            rel.c_str(),
-            [](void *p, const char *nm, const char *host) {
-                Ctx *cx = (Ctx *)p;
-                if (!wildcard_match(cx->leaf, nm))
-                    return;
-                cx->o->matches.push_back(nm);
-                cx->o->match_paths.push_back(host);
-            },
-            &ctx);
-    } else {
-        std::string host_dir = dirpart.empty() ? win32_host_path_op(".", WIN32_FILE_LIST)
-                                               : win32_host_path_op(dirpart, WIN32_FILE_LIST);
-        if (host_dir.empty()) {
-            handles().erase(h);
-            set_last_error(ERROR_PATH_NOT_FOUND_);
-            set_eax(c, INVALID_HANDLE_VALUE_);
-            return;
+    // Adds the matches in one directory, given as the normalised relative
+    // path a file open would produce, so a listing and an open agree about
+    // what path they are talking about (the root is "" on both sides).
+    auto list_dir = [&](const std::string &rel) -> bool {
+        if (g_file_list) {
+            struct Ctx {
+                HObj *o;
+                const char *leaf;
+                std::set<std::string> *seen;
+            } ctx{&o, leaf.c_str(), &seen};
+            g_file_list(
+                rel.c_str(),
+                [](void *p, const char *nm, const char *host) {
+                    Ctx *cx = (Ctx *)p;
+                    if (!wildcard_match(cx->leaf, nm) || !cx->seen->insert(lower(nm)).second)
+                        return;
+                    cx->o->matches.push_back(nm);
+                    cx->o->match_paths.push_back(host);
+                },
+                &ctx);
+            return true;
         }
-        o.find_dir = host_dir;
+        std::string host_dir = host_path_for(split_path(rel), WIN32_FILE_LIST);
+        if (host_dir.empty())
+            return false;
+        if (o.find_dir.empty())
+            o.find_dir = host_dir;
         for (const auto &kv : listing(host_dir))
-            if (wildcard_match(leaf.c_str(), kv.second.c_str())) {
+            if (wildcard_match(leaf.c_str(), kv.second.c_str()) && seen.insert(kv.first).second) {
                 o.matches.push_back(kv.second);
                 o.match_paths.push_back(host_dir + "/" + kv.second);
             }
+        return true;
+    };
+    const std::string rel = normalised_relative(dirpart);
+    bool found_dir = list_dir(rel);
+    // [setup] discs: a listing of the CD drive sees every disc at once, as if
+    // all were in the drive, the one in the drive first. A game that looks for
+    // a disc by listing (Adi 4's "new application": <CD>DESC*.ADI) then finds
+    // one, and opening what it found puts that disc in (win32_host_path_op).
+    if (on_cd_drive(pattern)) {
+        std::vector<int> order;
+        if (g_disc >= 0)
+            order.push_back(g_disc);
+        for (int d = 0; d < k_disc_count; ++d)
+            if (d != g_disc)
+                order.push_back(d);
+        // A wildcard listing starts one disc further on each time it is made,
+        // so a game that takes the first disc it finds (Adi 4's new
+        // application installs the first subject it lists) reaches every disc
+        // in turn rather than the same one for ever.
+        if (leaf.find_first_of("*?") != std::string::npos && order.size() > 1) {
+            static std::map<std::string, size_t> turns;
+            size_t turn = turns[lower(pattern)]++ % order.size();
+            std::rotate(order.begin(), order.begin() + long(turn), order.end());
+        }
+        for (int d : order) {
+            std::vector<std::string> comps = on_disc(d, split_path(rel));
+            std::string disc_rel;
+            for (size_t i = 0; i < comps.size(); ++i)
+                disc_rel += (i ? "/" : "") + comps[i];
+            if (!host_path_for(comps, WIN32_FILE_READ).empty() && list_dir(disc_rel))
+                found_dir = true;
+        }
+    }
+    if (!found_dir) {
+        handles().erase(h);
+        set_last_error(ERROR_PATH_NOT_FOUND_);
+        set_eax(c, INVALID_HANDLE_VALUE_);
+        return;
     }
     if (o.matches.empty()) {
         handles().erase(h);
@@ -5947,6 +6162,7 @@ const ImportShim g_kernel32_shims[] = {
     {"KERNEL32.dll", "GlobalAlloc", 2, k_GlobalAlloc},
     {"KERNEL32.dll", "GlobalReAlloc", 3, k_GlobalReAlloc},
     {"KERNEL32.dll", "GlobalFree", 1, k_GlobalFree},
+    {"KERNEL32.dll", "GlobalSize", 1, k_GlobalSize},
     {"KERNEL32.dll", "GlobalLock", 1, k_GlobalLock},
     {"KERNEL32.dll", "GlobalHandle", 1, k_GlobalHandle},
     {"KERNEL32.dll", "GlobalUnlock", 1, k_GlobalUnlock},
@@ -5965,6 +6181,16 @@ const ImportShim g_kernel32_shims[] = {
     {"KERNEL32.dll", "GetFileSize", 2, k_GetFileSize},
     {"KERNEL32.dll", "CloseHandle", 1, k_CloseHandle},
     {"KERNEL32.dll", "OpenFile", 3, k_OpenFile},
+    {"KERNEL32.dll", "LockFile", 5, k_LockFile},
+    {"KERNEL32.dll", "lstrcpynA", 3, k_lstrcpynA},
+    {"KERNEL32.dll", "GetFileTime", 4, k_GetFileTime},
+    {"KERNEL32.dll", "UnlockFile", 5, k_LockFile},
+    {"KERNEL32.dll", "_lopen", 2, k__lopen},
+    {"KERNEL32.dll", "_lcreat", 2, k__lcreat},
+    {"KERNEL32.dll", "_lread", 3, k__lread},
+    {"KERNEL32.dll", "_lwrite", 3, k__lwrite},
+    {"KERNEL32.dll", "_llseek", 3, k__llseek},
+    {"KERNEL32.dll", "_lclose", 1, k__lclose},
     {"KERNEL32.dll", "FlushFileBuffers", 1, k_FlushFileBuffers},
     {"KERNEL32.dll", "SetEndOfFile", 1, k_SetEndOfFile},
     {"KERNEL32.dll", "GetFileType", 1, k_GetFileType},

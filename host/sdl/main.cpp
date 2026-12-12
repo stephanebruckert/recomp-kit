@@ -1662,6 +1662,34 @@ void post_drawable_size() {
 // GPU, and one presenter turn. The page (tools/web) imports the game into the
 // origin-private file system and passes its path as --exe.
 // ---------------------------------------------------------------------------
+
+// [children] in the browser: a program the game starts is another game on the
+// same launcher. The game's thread asks (host_launch_child), the main thread
+// hands the request to the page (Module.recompLaunchChild opens it over the
+// game), and the page says when it has quit (recomp_web_child_exited). One
+// child runs at a time, as a game that waits for the one it started expects.
+namespace {
+std::mutex g_child_m;
+std::vector<std::pair<std::string, std::string>> g_child_requests;
+std::string g_child_running;
+} // namespace
+extern "C" int host_launch_child(const char *id, const char *args) {
+    std::lock_guard<std::mutex> held(g_child_m);
+    if (!g_child_running.empty())
+        return 0;
+    g_child_running = id;
+    g_child_requests.emplace_back(id, args ? args : "");
+    return 1;
+}
+extern "C" int host_child_running(const char *id) {
+    std::lock_guard<std::mutex> held(g_child_m);
+    return id && g_child_running == id;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE void recomp_web_child_exited() {
+    std::lock_guard<std::mutex> held(g_child_m);
+    g_child_running.clear();
+}
+
 namespace {
 
 std::string g_web_exe;
@@ -1696,7 +1724,30 @@ int web_idle_wait(double seconds) {
     return g_pending_input.empty() ? 0 : 1;
 }
 
+// On the main thread: open the children the game asked for. A page without
+// the hook has quit them at once, which the game reads as having finished.
+void web_launch_children() {
+    std::vector<std::pair<std::string, std::string>> requests;
+    {
+        std::lock_guard<std::mutex> held(g_child_m);
+        requests.swap(g_child_requests);
+    }
+    for (const auto &[id, args] : requests) {
+        int opened = EM_ASM_INT(
+            {
+                return Module.recompLaunchChild &&
+                               Module.recompLaunchChild(UTF8ToString($0), UTF8ToString($1))
+                           ? 1
+                           : 0;
+            },
+            id.c_str(), args.c_str());
+        if (!opened)
+            recomp_web_child_exited();
+    }
+}
+
 void web_frame() {
+    web_launch_children();
     host_d9_frame(true);
     service(0.0);
     after_events();

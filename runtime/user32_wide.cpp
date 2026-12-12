@@ -6,7 +6,9 @@
 #include "gdi_image.h"
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
+#include <vector>
 
 namespace user32 {
 uint32_t wide_units(const std::string &s) {
@@ -271,6 +273,74 @@ void load_bitmap(X86 *c) {
     GdiImage image;
     set_eax(c, p && gdi_decode_image(p, bytes, &image) ? gdi_image_bitmap(image) : 0);
 }
+// A resource name an ANSI call gave: integer IDs pass as they are, a string
+// is copied to UTF-16 for resource_find. The copy is freed by the caller.
+uint32_t resource_name_a(uint32_t p) {
+    if (p < 0x10000)
+        return p;
+    std::string name = gm_str(p);
+    uint32_t w = heap_alloc(uint32_t(name.size() + 1) * 2, true);
+    if (w)
+        gm_put_wstr(w, name, uint32_t(name.size() + 1));
+    return w;
+}
+uint32_t bitmap_resource_a(uint32_t name) {
+    uint32_t key = resource_name_a(name), bytes = 0;
+    uint32_t p = key ? resource_data(resource_find(2, key), &bytes) : 0;
+    GdiImage image;
+    const bool ok = p && gdi_decode_image(p, bytes, &image);
+    if (key != name)
+        heap_free(key);
+    return ok ? gdi_image_bitmap(image) : 0;
+}
+void load_bitmap_a(X86 *c) {
+    set_eax(c, bitmap_resource_a(arg(c, 1)));
+}
+// LoadImageA(module, name, type, cx, cy, flags): bitmaps from a resource or,
+// with LR_LOADFROMFILE, a .bmp file; icons and cursors through LoadIconA and
+// LoadCursorA. Sizes are ignored: the image comes at its own size.
+void load_image_a(X86 *c) {
+    const uint32_t name = arg(c, 1), type = arg(c, 2), flags = arg(c, 5);
+    if (type == 0 && (flags & 0x10)) { // IMAGE_BITMAP, LR_LOADFROMFILE
+        std::string path = win32_host_path_op(gm_str(name), WIN32_FILE_READ);
+        FILE *f = path.empty() ? nullptr : fopen(path.c_str(), "rb");
+        std::vector<uint8_t> bytes;
+        if (f) {
+            uint8_t buf[65536];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof buf, f)) != 0)
+                bytes.insert(bytes.end(), buf, buf + n);
+            fclose(f);
+        }
+        if (bytes.size() < 14 + 40 || bytes[0] != 'B' || bytes[1] != 'M') {
+            set_eax(c, 0);
+            return;
+        }
+        // A file is a BITMAPFILEHEADER (14 bytes) then the DIB.
+        uint32_t size = uint32_t(bytes.size() - 14), dib = heap_alloc(size, false);
+        if (!dib) {
+            set_eax(c, 0);
+            return;
+        }
+        memcpy(g_mem + dib, bytes.data() + 14, size);
+        GdiImage image;
+        bool ok = gdi_decode_image(dib, size, &image);
+        heap_free(dib);
+        set_eax(c, ok ? gdi_image_bitmap(image) : 0);
+        return;
+    }
+    if (type == 0) {
+        set_eax(c, bitmap_resource_a(name));
+        return;
+    }
+    // Icons and cursors: the two-argument loaders on a scratch frame.
+    X86 t = *c;
+    t.r[R_ESP] = c->r[R_ESP] - 64;
+    wr32(t.r[R_ESP] + 4, arg(c, 0));
+    wr32(t.r[R_ESP] + 8, name);
+    alias_ansi(&t, type == 1 ? "LoadIconA" : "LoadCursorA");
+    set_eax(c, t.r[R_EAX]);
+}
 void load_icon(X86 *c) {
     if (!arg(c, 0)) {
         alias_ansi(c, "LoadIconA");
@@ -473,6 +543,34 @@ void enum_settings_w(X86 *c) {
 void enum_settings_a(X86 *c) {
     enum_settings(c, false);
 }
+// CharToOemA/OemToCharA(src, dst): the kit keeps one code page for both, so
+// the text is copied as it is (src and dst may be the same buffer).
+// CharUpperA(text or one character in the low word): upper-cases in place.
+void char_upper_a(X86 *c) {
+    uint32_t p = arg(c, 0);
+    if (p < 0x10000) {
+        set_eax(c, uint32_t(toupper(int(p & 0xff))));
+        return;
+    }
+    for (uint32_t i = 0; gm_valid(p + i, 1) && g_mem[p + i]; ++i)
+        g_mem[p + i] = uint8_t(toupper(g_mem[p + i]));
+    set_eax(c, p);
+}
+void char_oem_copy(X86 *c) {
+    uint32_t src = arg(c, 0), dst = arg(c, 1);
+    if (!src || !dst) {
+        set_eax(c, 0);
+        return;
+    }
+    std::string text = gm_str(src);
+    gm_put_str(dst, text.c_str(), uint32_t(text.size()) + 1);
+    set_eax(c, 1);
+}
+// ChangeDisplaySettingsA(mode, flags): the host window takes whatever mode a
+// game asks for, so every change succeeds (DISP_CHANGE_SUCCESSFUL).
+void change_settings_a(X86 *c) {
+    set_eax(c, 0);
+}
 void enum_devices(X86 *c) {
     uint32_t p = arg(c, 2);
     if (arg(c, 1) || !p || !gm_valid(p, 840) || rd32(p) < 840) {
@@ -517,12 +615,16 @@ const ImportShim shims[] = {
     W("SendMessageTimeoutW", 7, send_timeout),
     W("GetClassLongW", 2, get_class_long),
     W("SetClassLongW", 3, set_class_long),
+    W("GetClassLongA", 2, get_class_long),
+    W("SetClassLongA", 3, set_class_long),
     W("GetWindowTextW", 3, get_text),
     W("SetWindowTextW", 2, set_text),
     W("GetClassNameW", 3, class_name),
     W("FindWindowW", 2, find_w),
     W("FindWindowExW", 4, find_ex_w),
     W("LoadBitmapW", 2, load_bitmap),
+    W("LoadBitmapA", 2, load_bitmap_a),
+    W("LoadImageA", 6, load_image_a),
     W("LoadIconW", 2, load_icon),
     W("LoadStringW", 4, load_string),
     W("DrawTextW", 5, draw_text),
@@ -541,6 +643,10 @@ const ImportShim shims[] = {
     W("SystemParametersInfoW", 4, spi_w),
     W("EnumDisplaySettingsW", 3, enum_settings_w),
     W("EnumDisplaySettingsA", 3, enum_settings_a),
+    W("ChangeDisplaySettingsA", 2, change_settings_a),
+    W("CharToOemA", 2, char_oem_copy),
+    W("CharUpperA", 1, char_upper_a),
+    W("OemToCharA", 2, char_oem_copy),
     W("EnumDisplayDevicesW", 4, enum_devices),
     W("GetMonitorInfoW", 2, monitor_info),
     W("IsDialogMessageW", 2, dialog_message),

@@ -350,6 +350,13 @@ def load(game_dir):
         if len(set(free_run)) != len(free_run):
             raise ValueError("%s: [hooks] free_run must not name a function twice" % source)
     cfg.setdefault("bundle", {}).setdefault("exclude", [])
+    # Folders of a streamed install the browser fetches only when the game
+    # opens a file in them, and keeps; the background download skips them
+    # (a game with gigabytes of discs it reads one at a time).
+    on_demand = cfg.setdefault("web", {}).setdefault("on_demand", [])
+    if (not isinstance(on_demand, list) or not all(isinstance(d, str) and d for d in on_demand)
+            or any(d.startswith("/") or "\\" in d or ".." in d.split("/") for d in on_demand)):
+        raise ValueError("%s: [web] on_demand must be a list of folders inside the install" % source)
     touch = cfg.setdefault("touch", {})
     touch.setdefault("keypad", "auto")
     if touch["keypad"] not in ("auto", "hidden"):
@@ -405,6 +412,26 @@ def load(game_dir):
     if not isinstance(cd_drives, list) or not all(
             isinstance(d, str) and len(d) == 1 and d.isalpha() for d in cd_drives):
         raise ValueError("%s: [setup] cd_drives must be a list of drive letters" % source)
+    # A game on several discs: each disc's contents in its own folder inside the
+    # install. A path on a cd_drives letter reads the disc "in the drive" first,
+    # then the install itself, and a file only another disc holds puts that
+    # disc in the drive (runtime/kernel32.cpp, cd_disc_path).
+    discs = cfg["setup"].setdefault("discs", [])
+    if (not isinstance(discs, list) or not all(isinstance(d, str) and d for d in discs)
+            or any(d.startswith(("/", "\\")) or ":" in d or ".." in d.replace("\\", "/").split("/")
+                   for d in discs)):
+        raise ValueError("%s: [setup] discs must be a list of folders inside the install" % source)
+    if discs and not cd_drives:
+        raise ValueError("%s: [setup] discs needs a cd_drives letter to put them in" % source)
+    # Programs the game starts (WinExec) that are games of their own here: the
+    # path as the game names it, inside the install, mapped to that game's id.
+    # The host runs the child beside the game (the browser in an overlay) and
+    # the game sees it running until it quits (runtime/misc.cpp).
+    children = cfg.setdefault("children", {})
+    if (not isinstance(children, dict)
+            or not all(isinstance(k, str) and k and isinstance(v, str) and re.fullmatch(r"[a-z0-9-]+", v)
+                       for k, v in children.items())):
+        raise ValueError("%s: [children] maps program paths to game ids" % source)
     globals_path = game_dir / translate.get("globals", "globals.toml")
     with globals_path.open("rb") as fh:
         cfg["globals"] = tomllib.load(fh).get("globals", {})
