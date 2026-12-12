@@ -465,7 +465,6 @@ void u_ShowWindow(X86 *c) {
         w->style &= ~0x20000000u;
     } else if (cmd == 1 || cmd == 9)
         w->style &= ~0x21000000u;
-    set_eax(c, was ? 1 : 0);
     const uint32_t hwnd = w->hwnd;
     const bool activates = cmd != 4 && cmd != 7 && cmd != 8; // SW_*NOACTIVATE, SW_SHOWNA
     if (!was && w->visible)

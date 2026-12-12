@@ -784,6 +784,7 @@ void k_GetCPInfoExW(X86 *c) {
 uint32_t g_cmdline_w = 0;
 std::map<std::string, uint16_t> g_atoms;
 std::map<uint16_t, uint32_t> g_atom_refs;
+std::map<uint16_t, std::string> g_atom_spelling; // as first added; g_atoms keys are lowered
 uint32_t g_next_atom = 0xc000;
 void k_GetCommandLineW(X86 *c) {
     if (!g_cmdline_w) {
@@ -1043,6 +1044,7 @@ static void global_add_atom(X86 *c, bool wide) {
         if (!g_atom_refs.count(atom)) {
             g_atoms[name] = atom;
             g_atom_refs[atom] = 1;
+            g_atom_spelling[atom] = wide ? gm_wstr(p) : gm_str(p);
             set_eax(c, atom);
             return;
         }
@@ -1079,10 +1081,8 @@ void k_GlobalGetAtomNameA(X86 *c) {
     std::string name;
     if (atom < 0xc000)
         name = "#" + std::to_string(atom);
-    else
-        for (const auto &kv : g_atoms)
-            if (kv.second == atom)
-                name = kv.first;
+    else if (auto it = g_atom_spelling.find(atom); it != g_atom_spelling.end())
+        name = it->second;
     if (name.empty() || !out || !size || !gm_valid(out, size)) {
         set_eax(c, 0);
         return;
@@ -1097,6 +1097,7 @@ void k_GlobalDeleteAtom(X86 *c) {
     auto ref = g_atom_refs.find(atom);
     if (ref != g_atom_refs.end() && --ref->second == 0) {
         g_atom_refs.erase(ref);
+        g_atom_spelling.erase(atom);
         for (auto it = g_atoms.begin(); it != g_atoms.end(); ++it)
             if (it->second == atom) {
                 g_atoms.erase(it);
@@ -1293,6 +1294,7 @@ void kernel32_wide_reset() {
     g_cmdline_w = 0;
     g_atoms.clear();
     g_atom_refs.clear();
+    g_atom_spelling.clear();
     g_next_atom = 0xc000;
 }
 

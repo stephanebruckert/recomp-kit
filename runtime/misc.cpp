@@ -1013,6 +1013,15 @@ void a_RegSetValueExA(X86 *c) {
 void a_RegSetValueExW(X86 *c) {
     reg_set(c, gm_wstr(arg(c, 1)), true);
 }
+// The Windows 3.1 calls, which name a subkey and its default value, are not
+// kept: a value read is missing and a change is refused, so a caller never
+// takes an unwritten buffer for an answer.
+void a_reg_value_missing(X86 *c) {
+    set_eax(c, 2); // ERROR_FILE_NOT_FOUND
+}
+void a_reg_change_refused(X86 *c) {
+    set_eax(c, 5); // ERROR_ACCESS_DENIED
+}
 
 // Descendants may have been created in one call to RegCreateKeyEx. Enumerate
 // each immediate child once, even when the store only holds its descendant.
@@ -2652,7 +2661,7 @@ const ImportShim g_misc_shims[] = {
     {"WINMM.dll", "auxGetDevCapsA", 3, nullptr},
     {"WINMM.dll", "auxGetVolume", 2, nullptr},
     {"WINMM.dll", "auxSetVolume", 2, nullptr},
-    // MFC 4 programs (Matchbox) import these for printing, shell drag and drop,
+    // MFC 4 programs import these for printing, shell drag and drop,
     // tabbed text and DDE; the counts keep an early call from unbalancing the stack.
     {"KERNEL32.dll", "GetTempFileNameA", 4, nullptr},
     {"USER32.dll", "GetTabbedTextExtentA", 5, nullptr},
@@ -2672,10 +2681,10 @@ const ImportShim g_misc_shims[] = {
     {"WINSPOOL.DRV", "DocumentPropertiesA", 6, nullptr},
     {"ADVAPI32.dll", "SetFileSecurityA", 3, nullptr},
     {"ADVAPI32.dll", "GetFileSecurityA", 5, nullptr},
-    {"ADVAPI32.dll", "RegDeleteKeyA", 2, nullptr},
-    {"ADVAPI32.dll", "RegQueryValueA", 4, nullptr},
-    {"ADVAPI32.dll", "RegDeleteValueA", 2, nullptr},
-    {"ADVAPI32.dll", "RegSetValueA", 5, nullptr},
+    {"ADVAPI32.dll", "RegDeleteKeyA", 2, a_reg_change_refused},
+    {"ADVAPI32.dll", "RegQueryValueA", 4, a_reg_value_missing},
+    {"ADVAPI32.dll", "RegDeleteValueA", 2, a_reg_change_refused},
+    {"ADVAPI32.dll", "RegSetValueA", 5, a_reg_change_refused},
     {"SHELL32.dll", "DragQueryFileA", 4, nullptr},
     {"SHELL32.dll", "DragFinish", 1, nullptr},
     {"SHELL32.dll", "ExtractIconA", 3, nullptr},

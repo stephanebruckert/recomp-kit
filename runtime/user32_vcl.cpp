@@ -1775,16 +1775,25 @@ struct Dialog {
     Box rect{};
     std::vector<DialogControl> controls;
 } dlg;
-uint32_t dialog_string(uint32_t &p, uint32_t *ordinal = nullptr) {
+// A template string, an ordinal (0xffff, n) or nothing; never read past `end`.
+uint32_t dialog_string(uint32_t &p, uint32_t end, uint32_t *ordinal = nullptr) {
+    if (p + 2 > end) {
+        p = end;
+        return 0;
+    }
     if (rd16(p) == 0xffff) {
-        if (ordinal)
+        if (ordinal && p + 4 <= end)
             *ordinal = rd16(p + 2);
-        p += 4;
+        p = std::min(p + 4, end);
         return 0;
     }
     uint32_t at = p;
-    while (rd16(p))
+    while (p + 2 <= end && rd16(p))
         p += 2;
+    if (p + 2 > end) { // unterminated
+        p = end;
+        return 0;
+    }
     p += 2;
     return at;
 }
@@ -1943,16 +1952,23 @@ void dialog_box(X86 *c) {
     dialog_from_template(c, t, size, arg(c, 3), arg(c, 4));
 }
 // DialogBoxIndirectParamA(instance, template, parent, proc, param): the
-// template is in memory, so its size is only bounded by the guest's memory.
+// template is in memory with no size given, so it is read no further than
+// 64 KB or the end of guest memory.
 void dialog_box_indirect(X86 *c) {
     uint32_t t = arg(c, 1);
     if (!t || !gm_valid(t, 18)) {
         set_eax(c, 0xffffffffu);
         return;
     }
-    dialog_from_template(c, t, 0x10000, arg(c, 3), arg(c, 4));
+    dialog_from_template(c, t, std::min<uint32_t>(0x10000, GUEST_SIZE - t), arg(c, 3), arg(c, 4));
 }
 void dialog_from_template(X86 *c, uint32_t t, uint32_t size, uint32_t proc, uint32_t param) {
+    if (size < 18) {
+        LOGW("DialogBox: a template of %u bytes is too short", size);
+        set_eax(c, 0xffffffffu);
+        return;
+    }
+    const uint32_t end = t + size;
     if (dlg.shown || !g_message_waiter || rd16(t + 2) == 0xffff /* DLGTEMPLATEEX */) {
         LOGW("DialogBox: not shown (a nested or extended dialog, or no host); IDOK");
         set_eax(c, 1);
@@ -1965,13 +1981,13 @@ void dialog_from_template(X86 *c, uint32_t t, uint32_t size, uint32_t proc, uint
     auto py = [](int dlu) { return dlu * 13 / 8; };
     const int cw = px(int16_t(rd16(t + 14))), ch = py(int16_t(rd16(t + 16)));
     uint32_t p = t + 18;
-    dialog_string(p); // menu
-    dialog_string(p); // class
-    uint32_t title = dialog_string(p);
+    dialog_string(p, end); // menu
+    dialog_string(p, end); // class
+    uint32_t title = dialog_string(p, end);
     dlg.title = title ? gm_wstr(title, 128) : "";
     if (style & 0x40) { // DS_SETFONT: point size and face, which this drawing does not use
         p += 2;
-        dialog_string(p);
+        dialog_string(p, end);
     }
     uint32_t sw = 640, sh = 480, bpp = 32;
     win32_display_mode(&sw, &sh, &bpp);
@@ -1979,8 +1995,10 @@ void dialog_from_template(X86 *c, uint32_t t, uint32_t size, uint32_t proc, uint
     const int ox = main ? main->x + main->w / 2 : int(sw) / 2,
               oy = main ? main->y + std::min<int>(main->h, int(sh)) / 2 : int(sh) / 2;
     dlg.rect = {ox - (cw + 6) / 2, oy - (ch + 24) / 2, cw + 6, ch + 24};
-    for (uint32_t i = 0; i < count && p < t + size; ++i) {
+    for (uint32_t i = 0; i < count; ++i) {
         p = (p + 3) & ~3u;
+        if (p + 18 > end)
+            break;
         DialogControl ctl{};
         ctl.style = rd32(p);
         ctl.rect = {dlg.rect.x + 3 + px(int16_t(rd16(p + 8))),
@@ -1989,12 +2007,14 @@ void dialog_from_template(X86 *c, uint32_t t, uint32_t size, uint32_t proc, uint
         ctl.id = rd16(p + 16);
         p += 18;
         uint32_t atom = 0, ordinal = 0;
-        dialog_string(p, &atom);
+        dialog_string(p, end, &atom);
         ctl.atom = atom;
-        uint32_t text = dialog_string(p, &ordinal);
+        uint32_t text = dialog_string(p, end, &ordinal);
         ctl.text = text ? gm_wstr(text, 1024) : ordinal ? "#" + std::to_string(ordinal) : "";
-        p += 2 + rd16(p);
         dlg.controls.push_back(ctl);
+        if (p + 2 > end)
+            break;
+        p += 2 + rd16(p); // creation data
     }
     dlg.shown = true;
     guest_call(c, proc, (const uint32_t[]){dlg.hwnd, 0x0110 /* WM_INITDIALOG */, 0, param}, 4);
@@ -2006,7 +2026,7 @@ void dialog_from_template(X86 *c, uint32_t t, uint32_t size, uint32_t proc, uint
         else
             guest_call(c, proc, (const uint32_t[]){dlg.hwnd, 0x0111, how, 0}, 4);
     };
-    for (int tries = 0; !dlg.ended;) {
+    while (!dlg.ended) {
         pump_once(c);
         gdi_present_windows(true);
         uint32_t ask = 0;
@@ -2034,7 +2054,7 @@ void dialog_from_template(X86 *c, uint32_t t, uint32_t size, uint32_t proc, uint
             close(ask);
             // A dialog procedure that ignores the request is ended for it,
             // so the player is never stuck behind the box.
-            if (!dlg.ended && ++tries >= 1)
+            if (!dlg.ended)
                 dlg.ended = true, dlg.result = ask == 1 ? 1 : 2;
         }
         if (!dlg.ended && !host_guest_yield())

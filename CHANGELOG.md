@@ -9,19 +9,10 @@
 - Borland C++ programs (Creep): the system palette's middle is the last
   realized palette (an 8-bit DIB's identity palette was all black), and
   `DialogBoxIndirectParamA`.
-- A message box or dialog the runtime draws is presented even when no window
-  has drawn yet: a program that greets with a box before its first frame
-  waited on a box nobody could see, and the input to close it never came.
-- MFC 4 programs (Matchbox): `WH_CBT` hooks hear `HCBT_CREATEWND` before a
-  window's `WM_NCCREATE`, which is where MFC attaches its C++ window objects;
-  without it none of their handlers ran. The common controls MFC's
-  `CToolBar` and `CStatusBar` are (`ToolbarWindow32`: picture buttons from a
-  bitmap strip, separators, check buttons, `TB_*`; `msctls_statusbar32`:
-  sunken parts, `SB_*`), and `InitCommonControls` by its ordinal.
-- Polygon regions are exact: `CreatePolygonRgn` keeps the pixel rows inside
-  (even-odd or winding), and `PtInRegion` and clipping use them.
-  `SelectClipRgn` and `SelectObject` place a region in the window's device
-  units, so a child window's clip lands on its own pixels.
+- Regions: `CreatePolygonRgn` keeps the pixel rows inside (even-odd or
+  winding) for `PtInRegion` and clipping, and `SelectClipRgn` and
+  `SelectObject` place a region in the window's device units, so a child
+  window's clip lands on its own pixels (Matchbox, MFC 4).
 - `CreatePen`, `LocalReAlloc`, `GetShortPathNameA`,
   `GlobalGetAtomNameA`, `GlobalFlags`, `LocalFileTimeToFileTime`,
   `GetDlgItem`, `SendDlgItemMessageA`, `GetWindowTextLengthA`,
@@ -31,27 +22,7 @@
   `LPtoDP`/`DPtoLP`), `CreateRectRgnIndirect`, `PtVisible`, `GetCharWidthA`,
   `GetTextFaceA`, and the DC getters MFC's `CDC` reads back. Printing, DDE
   and shell drag-and-drop imports have stack counts only.
-- A guest crash report prints the registers and the top of the guest stack,
-  whose return addresses name the callers.
-- The system BUTTON, EDIT and COMBOBOX classes (`user32_controls.cpp`): push
-  buttons (owner-drawn ones through `WM_DRAWITEM`), check boxes, radio buttons
-  and group boxes; a one-line edit field (typing, selection, caret, `EM_*`);
-  drop-down and list-only combo boxes with their list in a popup. A program
-  that subclasses them (the VCL's `TButton`, `TBitBtn`, `TEdit`,
-  `TComboBox`) now gets working controls instead of empty holes.
-- Windows' focus and activation messages: `ShowWindow` activates the window it
-  shows (and hiding the active one hands activation to its owner or the
-  frontmost window), `SetActiveWindow`/`SetForegroundWindow` send
-  `WM_ACTIVATE`, `SetFocus` sends `WM_KILLFOCUS`/`WM_SETFOCUS`, and
-  `DefWindowProc`'s `WM_ACTIVATE` gives the window the keyboard. A VCL
-  program learns its active form from these.
-- `BeginPaint` sends `WM_ERASEBKGND` when the region asks for it (a window
-  shown, `InvalidateRect(.., TRUE)`, `RedrawWindow(RDW_ERASE)`), and
-  `DefWindowProc` fills the class background brush there.
-- ANSI programs' text is Windows-1252: the A window, menu and text functions
-  convert it to and from the runtime's UTF-8 (accented letters were '?'), and
-  the built-in font draws Latin-1 letters as their base letter with the accent.
-  `TextOutA`/`ExtTextOutA` draw (they were accepted and dropped).
+- `TextOutA`/`ExtTextOutA` draw (they were accepted and dropped).
 - A pointer position over a VCL program is a screen point: its first window is
   the hidden 0x0 TApplication one, whose centred position was added to it.
 - ANSI Delphi (Delphi 2/3) programs: `LoadStringA`, `CallWindowProcA`,
@@ -66,16 +37,11 @@
   own here (Adi 4's mini-games). In the browser the player opens it over the
   game in a frame on the same launcher, and the game's `GetModuleHandleA` of
   the program answers until it quits; other hosts start nothing, as before.
-- GDI: RLE8 and RLE4 bitmaps decode (resources and files); `LoadBitmapA` and
-  `LoadImageA` (bitmaps by name or from a .bmp file, icons, cursors);
-  `InitCommonControls(Ex)`; a top-level window created without a menu gets its
-  class's (`LoadMenuA` takes names too); a child window no longer takes the
-  keyboard or activation by being created; `mciSendStringA` answers with no
-  device.
-- Windows 3.1-era GDI games (Adi 4, whose 16-bit file calls, profile and atom
-  calls and `LoadServ.dll` Internet classroom are under the Win32 calls
-  below): `UnlockFile`, `SetBitmapBits` and Video for Windows' `DrawDib`
-  (over `StretchDIBits`).
+- `LoadBitmapA` by name; `InitCommonControls(Ex)`; a child window no longer
+  takes the keyboard or activation by being created; `mciSendStringA`
+  answers with no device.
+- `UnlockFile` (Adi 4, a Windows 3.1-era GDI game whose other calls are
+  under the Win32 calls and Windows interface entries below).
 - Legacy Direct3D replay is faster: a CPU step copies covered runs whole when
   its format matches the target's, the nearest-colour table is rebuilt only
   when the palette changes (a menu replaying a CPU step per glyph took about a
@@ -160,6 +126,21 @@
   left the stack drifting until the game faulted). `DirectPlayEnumerateA`
   offers the TCP/IP service provider, so a game that counts providers at
   startup goes on.
+- The Windows interface windowed games of the 1990s draw on: Windows 98 menu
+  bars (from `MENU` resources through `LoadMenuA`, or a class's menu), message
+  boxes, dialogs from a resource or a template in memory, and file dialogs;
+  RLE bitmaps and `LoadImageA`; Video for Windows' `DrawDib` and
+  `SetBitmapBits`; the system `BUTTON`, `EDIT` and `COMBOBOX` classes that VCL
+  programs subclass; `WM_ACTIVATE` and `WM_SETFOCUS` from `ShowWindow`,
+  `SetActiveWindow` and `SetFocus` (hiding the active window hands
+  activation on, as on Windows); `WM_ERASEBKGND` from `BeginPaint`; ANSI
+  programs' text as Windows-1252, with accented Latin-1 letters in the
+  built-in font. For MFC 4 programs: `WH_CBT` hooks hear `HCBT_CREATEWND`
+  before a window's `WM_NCCREATE`, where MFC attaches its C++ windows;
+  `ToolbarWindow32` and `msctls_statusbar32`; exact polygon regions; and the
+  `CWnd`/`CDC` calls with them. A runtime message box or dialog is presented
+  before any window has drawn. A guest crash report prints the registers and
+  the top of the guest stack.
 - Presenter: `host_present_display_sync` (runtime/display_seam.h) reports, where
   the display itself drives the presenter (a browser's animation frame), the
   measured refresh period and how long the newest frame waited for the refresh
