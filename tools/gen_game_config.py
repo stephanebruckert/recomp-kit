@@ -113,6 +113,7 @@ def render_header(cfg):
     lines.append("#define RECOMP_LAUNCHER_MIN_FREE_MB %du" % launcher["min_free_mb"])
     lines.append("#define RECOMP_REQUIRED_DIRS %s" % c_string_list(cfg["setup"]["required_dirs"]))
     lines.append("#define RECOMP_RT_WRITE_ONLY %d" % (1 if cfg["direct3d"]["render_target_write_only"] else 0))
+    lines.append("#define RECOMP_FLIP_WAITS_FOR_REFRESH %d" % (1 if cfg["direct3d"]["flip_waits_for_refresh"] else 0))
     lines.append("#define RECOMP_GUEST_ARGS_DEFAULT %s" % c_string(cfg["setup"]["guest_args"]))
     lines.append("#define RECOMP_CD_DRIVES %s" % c_string("".join(d.upper() for d in cfg["setup"]["cd_drives"])))
     lines.append("#define RECOMP_BUNDLE_EXCLUDE %s" % c_string_list(cfg["bundle"]["exclude"]))

@@ -6370,6 +6370,27 @@ static void test_dsound() {
     uint32_t buf = rd32(sc(4));
     CHECK(buf != 0);
 
+    // The 3D listener comes from a primary buffer created with DSBCAPS_CTRL3D,
+    // and not from a secondary buffer.
+    {
+        static const uint8_t listener[16] = {0x84, 0xFA, 0x9A, 0x27, 0x81, 0x49, 0xCE, 0x11,
+                                             0xA5, 0x21, 0x00, 0x20, 0xAF, 0x0B, 0xE5, 0x60};
+        uint32_t iid = sc(0x500);
+        for (int i = 0; i < 16; ++i)
+            wr8(iid + (uint32_t)i, listener[i]);
+        uint32_t pd = sc(0x520);
+        gm_zero(pd, DSBUFFERDESC_SIZE);
+        wr32(pd + DSBD_OFF_dwSize, DSBUFFERDESC_SIZE);
+        wr32(pd + DSBD_OFF_dwFlags, DSBCAPS_PRIMARYBUFFER | DSBCAPS_CTRL3D);
+        CHECK_EQ(call_method(ds, DS_CreateSoundBuffer, {pd, sc(0x540), 0}), DS_OK);
+        uint32_t primary = rd32(sc(0x540));
+        CHECK_EQ(call_method(primary, B_QueryInterface, {iid, sc(0x544)}), DS_OK);
+        CHECK(rd32(sc(0x544)) != 0);
+        CHECK_EQ(call_method(buf, B_QueryInterface, {iid, sc(0x548)}), (uint32_t)E_NOINTERFACE);
+        call_method(rd32(sc(0x544)), S_Release, {});
+        call_method(primary, S_Release, {});
+    }
+
     // A buffer with no format is refused.
     wr32(bd + DSBD_OFF_lpwfxFormat, 0);
     hr = call_method(ds, DS_CreateSoundBuffer, {bd, sc(8), 0});
@@ -13310,6 +13331,85 @@ static void test_mci_device() {
     CHECK_EQ(call_shim(send, {1, 0x804, 0, p}), 0u);
 }
 
+// MCI cdaudio: the stub game configures no CD tracks, which is a drive with
+// no disc in it. GOG's renamed WinMM (WIN32.dll) reaches the same device.
+static void test_mci_cdaudio_without_tracks() {
+    cpu_reset();
+    uint32_t send = tramp("WIN32.dll", "mciSendCommandA");
+    CHECK(send != 0);
+    uint32_t p = sc(0x100);
+    gm_zero(p, 32);
+    gm_put_str(sc(0x200), "CDAudio", 32);
+    wr32(p + 8, sc(0x200));
+    CHECK_EQ(call_shim(send, {0, 0x803, 0x2002, p}), 276u); // MCIERR_DEVICE_NOT_READY
+    CHECK_EQ(rd32(p + 4), 0u);
+    // Commands to the CD device it never opened are MCIERR_INVALID_DEVICE_ID.
+    CHECK_EQ(call_shim(send, {2, 0x806, 0xd, p}), 257u);
+    CHECK_EQ(call_shim(send, {2, 0x804, 2, p}), 0u);
+}
+
+// A complex mipmap texture: the levels hang behind the top one, halving, and
+// GetAttachedSurface(DDSCAPS_MIPMAP) walks them. A texture with no memory
+// flag reports video memory, as a hardware driver's did (Incoming checks).
+static void test_mipmap_chain() {
+    cpu_reset();
+    uint32_t create = tramp("DDRAW.dll", "DirectDrawCreate");
+    call_shim(create, {0, sc(0), 0});
+    uint32_t dd = rd32(sc(0));
+    call_method(dd, DD_SetCooperativeLevel, {0x1234, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN});
+    call_method(dd, DD_SetDisplayMode, {640, 480, 16});
+    const uint32_t caps = DDSCAPS_COMPLEX | DDSCAPS_TEXTURE | DDSCAPS_MIPMAP;
+    for (uint32_t count : {3u, 0u}) {
+        uint32_t desc = sc(0x200);
+        gm_zero(desc, DDSD_SIZE);
+        wr32(desc + DDSD_OFF_dwSize, DDSD_SIZE);
+        wr32(desc + DDSD_OFF_dwFlags, DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT |
+                                          (count ? DDSD_MIPMAPCOUNT : 0u));
+        wr32(desc + DDSD_OFF_ddsCaps, caps);
+        wr32(desc + DDSD_OFF_dwWidth, 64);
+        wr32(desc + DDSD_OFF_dwHeight, 32);
+        wr32(desc + DDSD_OFF_dwMipMapCount, count);
+        uint32_t pf = desc + DDSD_OFF_ddpfPixelFormat;
+        wr32(pf + DDPF_OFF_dwSize, DDPF_SIZE);
+        wr32(pf + DDPF_OFF_dwFlags, DDPF_RGB);
+        wr32(pf + DDPF_OFF_dwRGBBitCount, 16);
+        wr32(pf + DDPF_OFF_dwRBitMask, 0xf800);
+        wr32(pf + DDPF_OFF_dwGBitMask, 0x07e0);
+        wr32(pf + DDPF_OFF_dwBBitMask, 0x001f);
+        CHECK_EQ(call_method(dd, DD_CreateSurface, {desc, sc(0x10), 0}), DD_OK);
+        uint32_t top = rd32(sc(0x10));
+        CHECK(top != 0);
+        if (!top)
+            continue;
+        const uint32_t levels = count ? count : 7; // 64x32 down to 1x1
+        uint32_t sd = sc(0x300);
+        gm_zero(sd, DDSD_SIZE);
+        wr32(sd + DDSD_OFF_dwSize, DDSD_SIZE);
+        CHECK_EQ(call_method(top, S_GetSurfaceDesc, {sd}), DD_OK);
+        CHECK(rd32(sd + DDSD_OFF_dwFlags) & DDSD_MIPMAPCOUNT);
+        CHECK_EQ(rd32(sd + DDSD_OFF_dwMipMapCount), levels);
+        CHECK(rd32(sd + DDSD_OFF_ddsCaps) & DDSCAPS_VIDEOMEMORY);
+        uint32_t want = sc(0x40);
+        wr32(want, DDSCAPS_MIPMAP);
+        uint32_t level = top, w = 64, h = 32;
+        for (uint32_t i = 1; i < levels; ++i) {
+            CHECK_EQ(call_method(level, S_GetAttachedSurface, {want, sc(0x44)}), DD_OK);
+            level = rd32(sc(0x44));
+            w = w > 1 ? w / 2 : 1;
+            h = h > 1 ? h / 2 : 1;
+            gm_zero(sd, DDSD_SIZE);
+            wr32(sd + DDSD_OFF_dwSize, DDSD_SIZE);
+            CHECK_EQ(call_method(level, S_GetSurfaceDesc, {sd}), DD_OK);
+            CHECK_EQ(rd32(sd + DDSD_OFF_dwWidth), w);
+            CHECK_EQ(rd32(sd + DDSD_OFF_dwHeight), h);
+            CHECK_EQ(rd32(sd + DDSD_OFF_dwMipMapCount), levels - i);
+            call_method(level, S_Release, {});
+        }
+        CHECK_EQ(call_method(level, S_GetAttachedSurface, {want, sc(0x44)}), DDERR_NOTFOUND);
+        CHECK_EQ(call_method(top, S_Release, {}), 0u);
+    }
+}
+
 // Optional audio probe uses the same decoder as file-backed CD music. A
 // generated Ogg tone works in CI; private tracks can be checked locally.
 static void test_audio_asset(const char *path) {
@@ -13492,6 +13592,8 @@ int main() {
         {"viewport record", test_viewport_record},
         {"unsigned 8-bit media audio", test_media_u8_wav},
         {"MCI digital video device", test_mci_device},
+        {"MCI cdaudio without tracks", test_mci_cdaudio_without_tracks},
+        {"complex mipmap chain", test_mipmap_chain},
         {"Miles double buffering", test_mss32_double_buffer},
         {"render target write-only", test_render_target_write_only},
         {"D3DVT_VERTEX lighting", test_d3d_vertex_lighting},

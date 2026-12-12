@@ -394,6 +394,11 @@ def load(game_dir):
     d3d = cfg.setdefault("direct3d", {})
     if not isinstance(d3d.setdefault("render_target_write_only", False), bool):
         raise ValueError("%s: [direct3d] render_target_write_only must be true or false" % source)
+    # A primary Flip waits for the display's next refresh, as a vsync-locked
+    # flip did. For a game with no frame limiter of its own (Incoming), which
+    # otherwise runs as fast as the host goes.
+    if not isinstance(d3d.setdefault("flip_waits_for_refresh", False), bool):
+        raise ValueError("%s: [direct3d] flip_waits_for_refresh must be true or false" % source)
     # Drive letters GetDriveTypeA reports as CD-ROM: a game that checks its
     # disc by drive type runs a reduced mode when no drive is one.
     cd_drives = cfg["setup"].setdefault("cd_drives", [])

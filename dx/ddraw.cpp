@@ -409,8 +409,18 @@ void fill_desc(uint32_t addr, const ComObj *s, bool v2, uint32_t lpsurface) {
         wr32(addr + DDSD_OFF_ckDestBlt + DDCK_OFF_lo, s->ckey_dst_lo);
         wr32(addr + DDSD_OFF_ckDestBlt + DDCK_OFF_hi, s->ckey_dst_hi);
     }
+    if (s->mip_levels) {
+        flags |= DDSD_MIPMAPCOUNT;
+        wr32(addr + DDSD_OFF_dwMipMapCount, s->mip_levels);
+    }
     wr32(addr + DDSD_OFF_dwFlags, flags);
-    wr32(addr + desc_caps_off(), s->caps); // DDSCAPS2's upper dwords stay zero
+    // DDSCAPS2's upper dwords stay zero. A texture created with no memory
+    // flag lands in video memory on a hardware device, and DirectDraw says
+    // so: Incoming keeps a texture only when Load left it there.
+    uint32_t caps = s->caps;
+    if ((caps & DDSCAPS_TEXTURE) && !(caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY)))
+        caps |= DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM;
+    wr32(addr + desc_caps_off(), caps);
 }
 
 // ---------------------------------------------------------------------------
@@ -3096,6 +3106,28 @@ void flip_wait() {
 
 // Rotate the flip chain and present the resulting primary surface. Surface identities
 // and recorded revisions must follow the exchanged storage, not just the COM pointers.
+// [direct3d] flip_waits_for_refresh: the flip happens at the next refresh and
+// the game waits for it there, as on a vsync-locked card. The wait is a
+// scheduler sleep (see dxgi.cpp's Present). A presenter with no display (the
+// headless smoke run) keeps a 60 Hz clock of its own, so a game with no frame
+// limiter runs there at the speed it was written for too.
+//
+// A millisecond sleep can wake a little before the refresh it waited for, and
+// the next flip would then find that same refresh ahead of it: two frames in
+// one period. So each wait aims at least most of a period past the last one.
+void wait_for_refresh() {
+    static uint64_t last_target = 0;
+    constexpr uint64_t period = 1000000000ull / 60;
+    const uint64_t now = os_monotonic_ns();
+    const double host = host_present_refresh_delay(1);
+    uint64_t target = host > 0 ? now + uint64_t(host * 1e9) : now + period - now % period;
+    if (last_target && target < last_target + period * 3 / 4)
+        target = last_target + period;
+    last_target = target;
+    if (target > now)
+        guest_sleep_ms(uint32_t((target - now + 999999) / 1000000));
+}
+
 void Surface_Flip(X86 *c) {
     ComObj *s = this_surface(c);
     ComObj *target = surface_arg(c, 1);
@@ -3159,6 +3191,8 @@ void Surface_Flip(X86 *c) {
         seal_frame("primary flip");
         flip_wait();
     }
+    if (RECOMP_FLIP_WAITS_FOR_REFRESH && s->is_primary && !(arg(c, 2) & DDFLIP_NOVSYNC))
+        wait_for_refresh();
     com_ret(c, DD_OK);
 }
 
@@ -4352,6 +4386,42 @@ void create_surface(X86 *c, bool v2_iface) {
         b->front_obj = s->id;
         tail = b;
         dd->surfaces.push_back(b->id);
+    }
+    // A complex mipmap: each smaller level hangs behind the one above it,
+    // in the same chain a flip chain uses, so GetAttachedSurface with
+    // DDSCAPS_MIPMAP walks it and the levels die with the top one. Without
+    // DDSD_MIPMAPCOUNT the chain runs down to 1x1. Texture Load and the
+    // renderer use the top level; the others are memory the game may fill.
+    if ((caps & DDSCAPS_MIPMAP) && (caps & DDSCAPS_COMPLEX) && !nback) {
+        uint32_t levels = (flags & DDSD_MIPMAPCOUNT) ? rd32(desc + DDSD_OFF_dwMipMapCount) : 0;
+        if (!levels)
+            for (uint32_t w = s->width, h = s->height; ++levels, w > 1 || h > 1;)
+                w = w > 1 ? w / 2 : 1, h = h > 1 ? h / 2 : 1;
+        s->mip_levels = levels;
+        for (uint32_t i = 1; i < levels; ++i) {
+            ComObj *m = com_new(K_SURFACE);
+            m->implicit_backbuffer = true;
+            m->owner_dd = dd->id;
+            m->width = std::max(1u, s->width >> i);
+            m->height = std::max(1u, s->height >> i);
+            m->bpp = s->bpp;
+            m->rmask = s->rmask;
+            m->gmask = s->gmask;
+            m->bmask = s->bmask;
+            m->amask = s->amask;
+            m->caps = caps & ~DDSCAPS_COMPLEX;
+            m->mip_levels = levels - i;
+            if (!surface_alloc_pixels(m)) {
+                com_release(m);
+                com_release(s);
+                com_ret(c, DDERR_OUTOFMEMORY);
+                return;
+            }
+            tail->back_obj = m->id;
+            m->front_obj = s->id;
+            tail = m;
+            dd->surfaces.push_back(m->id);
+        }
     }
     dd->surfaces.push_back(s->id);
     ComIface want = v2_iface ? IF_DDSURFACE4 : IF_DDSURFACE;
