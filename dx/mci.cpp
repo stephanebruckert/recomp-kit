@@ -53,7 +53,7 @@ double now_seconds() {
 }
 
 struct Movie {
-    bool open = false, playing = false, done = false;
+    bool open = false, playing = false, done = false, paused = false;
     std::string path;
     std::unique_ptr<mf::Media> media;
     uint32_t notify_hwnd = 0;
@@ -493,6 +493,7 @@ void m_mciSendCommandA(X86 *c) {
             g.playing = true;
             g.clock0 = now_seconds();
         }
+        g.paused = false;
         break;
     case MCI_PAUSE:
     case MCI_STOP:
@@ -500,6 +501,7 @@ void m_mciSendCommandA(X86 *c) {
             g.position += now_seconds() - g.clock0;
             g.playing = false;
         }
+        g.paused = msg == MCI_PAUSE;
         if (g.channel >= 0)
             audio_stop();
         break;
@@ -514,7 +516,7 @@ void m_mciSendCommandA(X86 *c) {
             const uint32_t item = rd32(p + 8);
             uint32_t v = 0;
             if (item == MCI_STATUS_MODE)
-                v = g.playing ? MCI_MODE_PLAY : g.done ? MCI_MODE_STOP : MCI_MODE_PAUSE;
+                v = g.playing ? MCI_MODE_PLAY : g.paused ? MCI_MODE_PAUSE : MCI_MODE_STOP;
             else if (item == MCI_STATUS_LENGTH)
                 v = (uint32_t)(g.media ? g.media->duration() * 1000 : 0);
             else if (item == MCI_STATUS_POSITION)

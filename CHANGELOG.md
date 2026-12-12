@@ -2,16 +2,11 @@
 
 ## Unreleased
 
-- Incoming (Rage, 1998; GOG's build) plays: MCI `cdaudio` plays the game's
-  `[media] cd_tracks` (Ogg here) with TMSF positions, pause and MM_MCINOTIFY,
-  also through GOG's renamed WinMM `WIN32.dll`; complex mipmap textures get
-  their levels and textures report video memory;
-  `[direct3d] flip_waits_for_refresh` locks primary flips to the display for
-  a game with no frame limiter;
-  lstrcmp(i)A, FindResourceA, GlobalHandle, accelerators and DirectPlay's
-  lobby answer.
-- FFmpeg decodes MPEG-1/2 video and MP2 in MPEG program streams, so DirectX
-  Media films in .mpg play (Mission Nutrition's logos and intro).
+- Incoming (Rage, 1998; GOG's build) plays (its CD music through MCI
+  `cdaudio`, below): complex mipmap textures get their levels and textures
+  report video memory; `[direct3d] flip_waits_for_refresh` locks primary
+  flips to the display for a game with no frame limiter; lstrcmp(i)A,
+  FindResourceA, GlobalHandle, accelerators and DirectPlay's lobby answer.
 - Borland C++ programs (Creep): a 256-colour system palette: the twenty
   static colours, and the middle of the last realized palette, which
   `GetSystemPaletteEntries` reads back (an 8-bit DIB's identity palette was
@@ -141,6 +136,18 @@
   `waveOutGetVolume` and `waveOutGetDevCapsA`; and `sndPlaySoundA`/
   `PlaySoundA` from a .wav file or memory. The smoke host counts waveOut ring
   writes towards its loudest sample.
+- Films: MCI digital video (`MCI_OPEN`/`PLAY`/`PUT`/`STATUS`/`SEEK` with
+  `MM_MCINOTIFY`), with Cinepak, uncompressed RGB frames and unsigned 8-bit
+  audio in the decoder; Indeo 5's YUV 4:1:0 frames; DirectShow films through
+  `IAMMultiMediaStream` and `IDirectDrawMediaStream`; MPEG-1/2 video with MP2
+  audio in program streams (`.mpg`, Mission Nutrition's logos and intro).
+  An MCI film that is there but cannot be decoded opens and ends at once,
+  so a game waiting for its end moves on.
+- MCI `cdaudio`: the configured `[media] cd_tracks` play as the disc, with
+  TMSF positions, pause and resume and `MM_MCINOTIFY`, also through a renamed
+  WinMM wrapper (`WIN32.dll`, GOG's Incoming).
+- A build without FFmpeg reads plain PCM WAV, so CD music ripped to WAV plays
+  there too.
 - Presenter: `host_present_display_sync` (runtime/display_seam.h) reports, where
   the display itself drives the presenter (a browser's animation frame), the
   measured refresh period and how long the newest frame waited for the refresh

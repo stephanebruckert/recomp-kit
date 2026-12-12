@@ -933,7 +933,7 @@ void MM_OpenFile(X86 *c) {
     std::string guest = read_wide(path);
     std::string host = win32_host_path(guest, false);
     if (mm->dsh_video) {
-        // A film: decoded whole by FFmpeg, its soundtrack included.
+        // A film: streamed from FFmpeg, its soundtrack included.
         Film &f = films()[mm->id];
         film_close(f);
         f.media = std::make_unique<mf::Media>();
