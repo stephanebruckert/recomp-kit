@@ -126,6 +126,10 @@
   `[web] on_demand` folders fetched only when the game opens them, an
   installation staged as APFS clones on macOS, other games' caches kept,
   and a site with a single game opening it at its root.
+- `tools/setup.py` runs Ghidra's auto-analysis for a game without annotation
+  metadata: with `-noanalysis` Ghidra found no functions and the export of
+  such a game failed. Smoke scripts can press every letter key, and the
+  game-backed `runtime_tests` checks pass again against a real image.
 - Presenter: `host_present_display_sync` (runtime/display_seam.h) reports, where
   the display itself drives the presenter (a browser's animation frame), the
   measured refresh period and how long the newest frame waited for the refresh

@@ -101,12 +101,10 @@ def export_listings(ghidra, java_home, annotations, cfg):
         "-import", cfg["developer_exe_path"], "-deleteProject",
         "-scriptPath", ROOT / "tools",
     ]
-    # Annotations carry their own function list; without them Ghidra's
-    # auto-analysis is what discovers the functions.
+    # Annotations carry their own function list, so Ghidra's auto-analysis is
+    # skipped; without them it is what discovers the functions.
     if annotations is not None:
-        command.insert(command.index("-deleteProject"), "-noanalysis")
-    if annotations is not None:
-        command += ["-postScript", "ImportAnnotations.java", annotations]
+        command += ["-noanalysis", "-postScript", "ImportAnnotations.java", annotations]
     command += ["-postScript", "ExportProgram.java", output]
     run(command, env=env)
     index = listings / "functions.tsv"
