@@ -5624,9 +5624,12 @@ void find_first_named(X86 *c, const std::string &pattern, bool wide) {
     const std::string rel = normalised_relative(dirpart);
     bool found_dir = list_dir(rel);
     // [setup] discs: a listing of the CD drive sees every disc at once, as if
-    // all were in the drive, the one in the drive first. A game that looks for
-    // a disc by listing (Adi 4's "new application": <CD>DESC*.ADI) then finds
-    // one, and opening what it found puts that disc in (win32_host_path_op).
+    // all were in the drive: the installation's own files, then the disc in
+    // the drive, then the others (a name seen once is not listed again, so an
+    // installation file hides a disc's file of the same name). A game that
+    // looks for a disc by listing (Adi 4's "new application": <CD>DESC*.ADI)
+    // then finds one, and opening what it found puts that disc in
+    // (win32_host_path_op).
     if (on_cd_drive(pattern)) {
         std::vector<int> order;
         if (g_disc >= 0)

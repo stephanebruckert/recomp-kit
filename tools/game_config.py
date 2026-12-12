@@ -415,7 +415,7 @@ def load(game_dir):
     # A game on several discs: each disc's contents in its own folder inside the
     # install. A path on a cd_drives letter reads the disc "in the drive" first,
     # then the install itself, and a file only another disc holds puts that
-    # disc in the drive (runtime/kernel32.cpp, cd_disc_path).
+    # disc in the drive (runtime/kernel32.cpp, win32_host_path_op).
     discs = cfg["setup"].setdefault("discs", [])
     if (not isinstance(discs, list) or not all(isinstance(d, str) and d for d in discs)
             or any(d.startswith(("/", "\\")) or ":" in d or ".." in d.replace("\\", "/").split("/")

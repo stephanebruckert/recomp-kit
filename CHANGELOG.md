@@ -82,11 +82,6 @@
   class's (`LoadMenuA` takes names too); a child window no longer takes the
   keyboard or activation by being created; `mciSendStringA` answers with no
   device.
-- `[setup] discs`: a game on several discs keeps each disc's contents in a
-  folder inside the install. A path on a `cd_drives` letter reads the disc in
-  the drive first, then the install, and a file only other discs hold puts one
-  of them in the drive (the one sharing the most names with the disc already
-  in, for a course split over two discs).
 - Windows 3.1-era GDI games (Adi 4): `_lopen`, `_lcreat`, `_lread`, `_lwrite`,
   `_llseek` and `_lclose` hand out HFILEs that fit a 16-bit variable;
   `GetPrivateProfileStringA`, `WritePrivateProfileStringA`,
@@ -148,6 +143,13 @@
   WinMM wrapper (`WIN32.dll`, GOG's Incoming).
 - A build without FFmpeg reads plain PCM WAV, so CD music ripped to WAV plays
   there too.
+- CD drives and games on several discs: `[setup] cd_drives` names the drive
+  letters `GetDriveTypeA` reports as CD-ROM; `[setup] discs` lists folders
+  that are the game's discs, and opening a file one disc holds puts that disc
+  in the drive (of two, the one sharing most names with the disc already in).
+  A listing of the drive sees every disc at once, and each wildcard listing
+  starts one disc further on, so a game that takes the first disc it finds
+  reaches every one (Adi 4's subjects).
 - Presenter: `host_present_display_sync` (runtime/display_seam.h) reports, where
   the display itself drives the presenter (a browser's animation frame), the
   measured refresh period and how long the newest frame waited for the refresh
