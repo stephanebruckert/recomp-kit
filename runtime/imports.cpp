@@ -1063,6 +1063,7 @@ void imports_init() {
     crt_register();
     comctl32_register();
     media_foundation_register();
+    quicktime_register();
     imports_register(g_user32_shims, g_user32_shim_count);
     user32_wide_register();
     user32_vcl_register();

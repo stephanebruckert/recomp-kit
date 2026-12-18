@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Macromedia Director MX 2004 projectors (Physicus) load their engine and
+  Xtras as auxiliary DLLs: a DLL's resources answer for its own module
+  handle, `--discovered` reaches every module, and the translator no longer
+  takes a memcpy table slot that names the next table for a case.
+  `GetTempFileNameA`, WIN.INI defaults, ANSI registry enumeration,
+  `EnumFontFamiliesA`, the ANSI text measures, `OffsetRgn`/`FillRgn`,
+  `WindowFromDC` and the ANSI multi-monitor calls.
+- `QuickTime.qts` answers the start-up handshake as QuickTime 6.5
+  (`InitializeQTML`, `EnterMovies`, `Gestalt('qtim')`); every other call
+  fails, so no QuickTime film plays yet.
 - Incoming (Rage, 1998; GOG's build) plays, with the MCI `cdaudio`, audio,
   translator, Win32 and Direct3D additions below.
 - Borland C++ programs (Creep): the system palette's middle is the last
