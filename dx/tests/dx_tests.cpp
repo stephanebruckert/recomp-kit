@@ -7186,10 +7186,11 @@ static void test_quicktime_sound_manager() {
     wr8(ext + 20, 0xff);
     wr32(ext + 22, 4);
     wr16(ext + 48, 16);
-    for (uint32_t i = 0; i < 8; ++i) {
-        wr8(samples + 2 * i, 0x12);
-        wr8(samples + 2 * i + 1, uint8_t(0x34 + i));
-    }
+    // The samples are the machine's own: little-endian, as Director's QT3Mix
+    // writes its mix (Physicus's Maschine.aif, read big-endian, crackled).
+    static const int16_t wave[8] = {1000, -1000, 2000, -2000, 12345, -12345, 32767, -32768};
+    for (uint32_t i = 0; i < 8; ++i)
+        wr16(samples + 2 * i, uint16_t(wave[i]));
     auto command = [&](uint16_t what, uint16_t p1, uint32_t p2, bool immediate = false) {
         wr16(cmd, what);
         wr16(cmd + 2, p1);
@@ -7203,8 +7204,11 @@ static void test_quicktime_sound_manager() {
         CHECK_EQ(g_plays.back().channels, 2);
         CHECK_EQ(g_plays.back().bits, 16);
         CHECK_EQ(g_plays.back().bytes, 16u);
-        CHECK(g_plays.back().pcm.size() == 16 && g_plays.back().pcm[0] == 0x34 &&
-              g_plays.back().pcm[1] == 0x12);
+        bool same = g_plays.back().pcm.size() == 16;
+        for (uint32_t i = 0; same && i < 8; ++i)
+            same =
+                int16_t(g_plays.back().pcm[2 * i] | g_plays.back().pcm[2 * i + 1] << 8) == wave[i];
+        CHECK(same); // the same sample values, not byte-swapped
     }
     g_snd_callbacks = 0;
     CHECK_EQ(command(13, 7, 0x99), 0u); // callBackCmd
@@ -7223,6 +7227,28 @@ static void test_quicktime_sound_manager() {
     CHECK_EQ(g_snd_callbacks, 1); // once
     // volumeCmd at half: about -6 dB.
     CHECK_EQ(command(46, 0, 0x00800080, true), 0u);
+    // A compressed header saying 'twos' is big-endian: 0x1234 reads as 0x1234.
+    const uint32_t cmp = sc(0x600), cmp_samples = sc(0x680);
+    gm_zero(cmp, 64);
+    wr32(cmp, cmp_samples);
+    wr32(cmp + 4, 2);
+    wr32(cmp + 8, 22050u << 16);
+    wr8(cmp + 20, 0xfe);
+    wr32(cmp + 22, 1);
+    for (int i = 0; i < 4; ++i)
+        wr8(cmp + 40 + i, uint8_t("twos"[i]));
+    wr16(cmp + 62, 16);
+    wr8(cmp_samples, 0x12);
+    wr8(cmp_samples + 1, 0x34);
+    wr8(cmp_samples + 2, 0xff);
+    wr8(cmp_samples + 3, 0xfe);
+    const size_t plays_before = g_plays.size(), queues_before = g_queues.size();
+    CHECK_EQ(command(81, 0, cmp), 0u);
+    const std::vector<uint8_t> *got = g_plays.size() > plays_before     ? &g_plays.back().pcm
+                                      : g_queues.size() > queues_before ? &g_queues.back().pcm
+                                                                        : nullptr;
+    CHECK(got && got->size() == 4 && int16_t((*got)[0] | (*got)[1] << 8) == 0x1234 &&
+          int16_t((*got)[2] | (*got)[3] << 8) == int16_t(0xfffe));
     // A standard header (8-bit unsigned mono) is another format: a new play.
     const uint32_t std_header = sc(0x500);
     gm_zero(std_header, 24);
@@ -7231,8 +7257,8 @@ static void test_quicktime_sound_manager() {
     wr8(std_header + 22, 0x80);
     wr8(std_header + 23, 0xff);
     CHECK_EQ(command(81, 0, std_header), 0u);
-    CHECK_EQ(g_plays.size(), 2u);
-    if (g_plays.size() == 2) {
+    CHECK(g_plays.size() >= 2u);
+    if (g_plays.size() >= 2) {
         CHECK_EQ(g_plays.back().channels, 1);
         CHECK_EQ(g_plays.back().rate, 11025);
         CHECK(g_plays.back().pcm.size() == 4 && g_plays.back().pcm[0] == 0 &&

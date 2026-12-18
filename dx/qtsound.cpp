@@ -83,8 +83,13 @@ uint32_t be32(uint32_t a) {
            rd8(a + 3);
 }
 // A SoundHeader, ExtSoundHeader or CmpSoundHeader (by its encode byte) as
-// interleaved 16-bit little-endian PCM. Mac sound is big-endian except where a
-// compressed header says 'sowt'; 8-bit samples are unsigned except 'twos'.
+// interleaved 16-bit little-endian PCM. The header's own fields are the Mac's,
+// big-endian where they are integers QuickTime reads as such, but on Windows
+// the samples an extended header points at are the machine's: 16-bit
+// little-endian. Director's QT3Mix hands over its mix that way (read as
+// big-endian, every sample of it crackled). Only a compressed header names
+// an order: 'twos' big-endian, 'sowt' little. 8-bit samples are unsigned
+// except 'twos'.
 bool decode(uint32_t header, std::vector<uint8_t> &pcm, int &rate, int &nchannels) {
     if (!header || !gm_valid(header, 22))
         return false;
@@ -92,7 +97,7 @@ bool decode(uint32_t header, std::vector<uint8_t> &pcm, int &rate, int &nchannel
     uint32_t samples = rd32(header), frames = 0, bits = 8;
     nchannels = 1;
     rate = int(rd32(header + 8) >> 16);
-    bool big = true, is_signed = false;
+    bool big = false, is_signed = false;
     if (encode == 0x00) { // stdSH: 8-bit unsigned mono, length in bytes
         frames = rd32(header + 4);
         if (!samples)
@@ -107,9 +112,11 @@ bool decode(uint32_t header, std::vector<uint8_t> &pcm, int &rate, int &nchannel
             const uint32_t format = be32(header + 40);
             if (format == 0x736f7774) // 'sowt'
                 big = false;
-            else if (format == 0x74776f73) // 'twos'
+            else if (format == 0x74776f73) { // 'twos'
                 is_signed = true;
-            else if (format != 0x72617720 && format != 0x4e4f4e45 && format != 0) // 'raw ', 'NONE'
+                big = true;
+            } else if (format != 0x72617720 && format != 0x4e4f4e45 &&
+                       format != 0) // 'raw ', 'NONE'
                 return false;
             if (rd16(header + 56) != 0 && rd16(header + 56) != 0xffff) // compressed
                 return false;
