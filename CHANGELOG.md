@@ -9,9 +9,12 @@
   `GetTempFileNameA`, WIN.INI defaults, ANSI registry enumeration,
   `EnumFontFamiliesA`, the ANSI text measures, `OffsetRgn`/`FillRgn`,
   `WindowFromDC` and the ANSI multi-monitor calls.
-- `QuickTime.qts` answers the start-up handshake as QuickTime 6.5
-  (`InitializeQTML`, `EnterMovies`, `Gestalt('qtim')`); every other call
-  fails, so no QuickTime film plays yet.
+- `QuickTime.qts` answers as QuickTime 6.5, and a film opens and is
+  already over: its time scale, duration and size come from the file's
+  movie header, it has no tracks, its controller and time base report its
+  end, and callbacks set for a time in it run at once. Handles, graphics
+  worlds over a DIB section and the QuickDraw rectangles the client uses
+  are modelled; nothing is decoded or drawn.
 - Incoming (Rage, 1998; GOG's build) plays, with the MCI `cdaudio`, audio,
   translator, Win32 and Direct3D additions below.
 - Borland C++ programs (Creep): the system palette's middle is the last
