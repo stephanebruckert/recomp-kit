@@ -2848,7 +2848,6 @@ const ImportShim g_misc_shims[] = {
     {"GDI32.dll", "PlayMetaFile", 2, nullptr},
     {"GDI32.dll", "PlayMetaFileRecord", 4, nullptr},
     {"GDI32.dll", "SetMetaFileBitsEx", 2, nullptr},
-    {"GDI32.dll", "CreateScalableFontResourceA", 4, nullptr},
     {"GDI32.dll", "GetOutlineTextMetricsA", 3, nullptr},
     {"GDI32.dll", "GetGlyphOutlineA", 7, m_gdi_error},
     {"GDI32.dll", "GetGlyphOutlineW", 7, m_gdi_error},
