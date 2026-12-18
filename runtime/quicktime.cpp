@@ -304,6 +304,8 @@ void run_due_callbacks(X86 *c) {
     }
 }
 
+QuickTimeSoundHandler g_sound_handler = nullptr;
+
 void dispatcher(X86 *c) {
     const uint32_t selector = c->r[R_EAX];
     if (selector != CALL_ME_WHEN) {
@@ -313,6 +315,8 @@ void dispatcher(X86 *c) {
     }
     LOGV("QuickTime %08x(%08x, %08x, %08x, %08x, %08x, %08x)", selector, arg(c, 0), arg(c, 1),
          arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5));
+    if ((selector >> 16) == 0x25 && g_sound_handler && g_sound_handler(c, selector))
+        return;
     State &s = state();
     uint32_t result = 0;
     switch (selector) {
@@ -655,6 +659,10 @@ void call_component(X86 *c) {
     set_eax(c, uint32_t(-2009)); // badComponentInstance
 }
 } // namespace
+
+void quicktime_set_sound_handler(QuickTimeSoundHandler handler) {
+    g_sound_handler = handler;
+}
 
 void quicktime_register() {
     static const ImportShim shims[] = {

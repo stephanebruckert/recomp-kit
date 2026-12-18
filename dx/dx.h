@@ -43,6 +43,9 @@ void avi_register();
 void waveout_register();
 void waveout_frame_pump(X86 *c);
 void waveout_shutdown();
+void qtsound_register();
+void qtsound_frame_pump(X86 *c);
+void qtsound_shutdown();
 void redbook_frame_pump(X86 *c);
 // The configured CD tracks ([media] cd_tracks) for an MCI cdaudio device, on
 // the same player as Miles' redbook calls. Positions are disc milliseconds;

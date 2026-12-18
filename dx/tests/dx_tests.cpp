@@ -7148,6 +7148,103 @@ static void test_waveout_loops_and_play_sound() {
     CHECK(g_ds_name == "Primary Sound Driver");
 }
 
+// QuickTime's Sound Manager (Director's "QT3Mix" sound device): a channel plays
+// each bufferCmd's samples as 16-bit little-endian PCM, queued behind the
+// last, and a callBackCmd runs the channel's callback once the host has
+// played up to it.
+static int g_snd_callbacks = 0;
+static uint32_t g_snd_param2 = 0;
+static void test_quicktime_sound_manager() {
+    cpu_reset();
+    g_queue_enabled = true;
+    g_test_audio_pos = 0;
+    g_plays.clear();
+    g_queues.clear();
+    const uint32_t qt = tramp("QuickTime.qts", "theQuickTimeDispatcher");
+    auto sm = [&](uint32_t selector, std::initializer_list<uint32_t> a) {
+        g_cpu.r[R_EAX] = selector;
+        return call_shim(qt, a);
+    };
+    static uint32_t cb = imports_alloc_trampoline(
+        "TEST", "SndCallBack",
+        [](X86 *c) {
+            ++g_snd_callbacks;
+            g_snd_param2 = rd32(arg(c, 1) + 4);
+            set_eax(c, 0);
+        },
+        ARGC_CDECL);
+    gm_zero(sc(0), 4);
+    CHECK_EQ(sm(0x00250006, {sc(0), 5, 0xc0, cb}), 0u); // SndNewChannel
+    const uint32_t chan = rd32(sc(0));
+    CHECK(chan != 0);
+    // An ExtSoundHeader: four stereo frames of big-endian 16-bit at 22050 Hz.
+    const uint32_t ext = sc(0x100), samples = sc(0x200), cmd = sc(0x300);
+    gm_zero(ext, 64);
+    wr32(ext, samples);
+    wr32(ext + 4, 2);
+    wr32(ext + 8, 22050u << 16);
+    wr8(ext + 20, 0xff);
+    wr32(ext + 22, 4);
+    wr16(ext + 48, 16);
+    for (uint32_t i = 0; i < 8; ++i) {
+        wr8(samples + 2 * i, 0x12);
+        wr8(samples + 2 * i + 1, uint8_t(0x34 + i));
+    }
+    auto command = [&](uint16_t what, uint16_t p1, uint32_t p2, bool immediate = false) {
+        wr16(cmd, what);
+        wr16(cmd + 2, p1);
+        wr32(cmd + 4, p2);
+        return immediate ? sm(0x00250005, {chan, cmd}) : sm(0x00250004, {chan, cmd, 0});
+    };
+    CHECK_EQ(command(81, 0, ext), 0u); // bufferCmd
+    CHECK_EQ(g_plays.size(), 1u);
+    if (!g_plays.empty()) {
+        CHECK_EQ(g_plays.back().rate, 22050);
+        CHECK_EQ(g_plays.back().channels, 2);
+        CHECK_EQ(g_plays.back().bits, 16);
+        CHECK_EQ(g_plays.back().bytes, 16u);
+        CHECK(g_plays.back().pcm.size() == 16 && g_plays.back().pcm[0] == 0x34 &&
+              g_plays.back().pcm[1] == 0x12);
+    }
+    g_snd_callbacks = 0;
+    CHECK_EQ(command(13, 7, 0x99), 0u); // callBackCmd
+    CHECK_EQ(command(81, 0, ext), 0u);  // queued behind the first
+    CHECK_EQ(g_queues.size(), 1u);
+    qtsound_frame_pump(&g_cpu);
+    CHECK_EQ(g_snd_callbacks, 0); // nothing played yet
+    const uint32_t status = sc(0x400);
+    CHECK_EQ(sm(0x0025000f, {chan, 24, status}), 0u); // SndChannelStatus
+    CHECK_EQ(rd8(status + 12), 1u);                   // scChannelBusy
+    g_stream_played = 16;                             // the first buffer has played
+    qtsound_frame_pump(&g_cpu);
+    CHECK_EQ(g_snd_callbacks, 1);
+    CHECK_EQ(g_snd_param2, 0x99u);
+    qtsound_frame_pump(&g_cpu);
+    CHECK_EQ(g_snd_callbacks, 1); // once
+    // volumeCmd at half: about -6 dB.
+    CHECK_EQ(command(46, 0, 0x00800080, true), 0u);
+    // A standard header (8-bit unsigned mono) is another format: a new play.
+    const uint32_t std_header = sc(0x500);
+    gm_zero(std_header, 24);
+    wr32(std_header + 4, 2);
+    wr32(std_header + 8, 11025u << 16);
+    wr8(std_header + 22, 0x80);
+    wr8(std_header + 23, 0xff);
+    CHECK_EQ(command(81, 0, std_header), 0u);
+    CHECK_EQ(g_plays.size(), 2u);
+    if (g_plays.size() == 2) {
+        CHECK_EQ(g_plays.back().channels, 1);
+        CHECK_EQ(g_plays.back().rate, 11025);
+        CHECK(g_plays.back().pcm.size() == 4 && g_plays.back().pcm[0] == 0 &&
+              g_plays.back().pcm[1] == 0 && g_plays.back().pcm[3] == 0x7f);
+    }
+    wr8(std_header + 20, 0x42);                           // no such encoding
+    CHECK_EQ(command(81, 0, std_header), uint32_t(-206)); // badFormat
+    CHECK_EQ(sm(0x00250007, {chan, 1}), 0u);              // SndDisposeChannel
+    CHECK_EQ(command(81, 0, ext), uint32_t(-205));        // badChannel
+    g_queue_enabled = false;
+}
+
 // FMOD's exported suffixes are the stdcall stack contract, independent of
 // the host channel ids shared with the other sound libraries.
 static void test_fmod() {
@@ -14371,6 +14468,7 @@ int main() {
         {"Direct3D5 execute buffer", test_d3d5_execute_buffer},
         {"device description sizes", test_device_desc_sizes},
         {"waveOut loops, PlaySound", test_waveout_loops_and_play_sound},
+        {"QuickTime Sound Manager", test_quicktime_sound_manager},
         {"GetDeviceData stride", test_device_data_stride16},
         {"GetClipStatus canary", test_clipstatus_canary},
         {"overflow rejection", test_overflow_rejection},

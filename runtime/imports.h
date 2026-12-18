@@ -101,6 +101,11 @@ void misc_dlls_register();
 void comctl32_register();
 void media_foundation_register();
 void quicktime_register();
+// QuickTime's Sound Manager (selectors 0x0025xxxx) plays through the host's
+// audio, which lives with the DirectX shims: they register here. The handler
+// answers a selector it models (setting EAX) and returns false for the rest.
+typedef bool (*QuickTimeSoundHandler)(X86 *c, uint32_t selector);
+void quicktime_set_sound_handler(QuickTimeSoundHandler handler);
 
 // Allocates (or returns the existing) trampoline for dll!name. If a shim was
 // registered under that name its fn/argc win unless a non-null fn is passed
