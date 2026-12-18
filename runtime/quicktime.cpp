@@ -53,10 +53,11 @@ enum : uint32_t {
     NEW_MOVIE = 0x00020187,
     NEW_MOVIE_CONTROLLER = 0x0002018a, // (Movie, const Rect *, long flags)
     GET_MOVIE_TIME_BASE = 0x00020012,
-    NEW_CALLBACK = 0x000200eb,     // (TimeBase, short type)
-    CALL_ME_WHEN = 0x000200b8,     // (QTCallBack, proc, refCon, flags, time, scale)
-    CANCEL_CALLBACK = 0x000200b9,  // (QTCallBack)
-    DISPOSE_CALLBACK = 0x000200ec, // (QTCallBack)
+    CONVERT_TIME_SCALE = 0x000200b7, // (TimeRecord *, TimeScale)
+    NEW_CALLBACK = 0x000200eb,       // (TimeBase, short type)
+    CALL_ME_WHEN = 0x000200b8,       // (QTCallBack, proc, refCon, flags, time, scale)
+    CANCEL_CALLBACK = 0x000200b9,    // (QTCallBack)
+    DISPOSE_CALLBACK = 0x000200ec,   // (QTCallBack)
     OPEN_MOVIE_FILE = 0x00020192,
     NEW_ALIAS_MINIMAL = 0x00020201, // (const FSSpec *, AliasHandle *)
     NEW_MOVIE_FROM_DATA_REF = 0x00020220,
@@ -416,6 +417,7 @@ void dispatcher(X86 *c) {
         }
         const uint32_t length = rd8(name);
         std::string path(reinterpret_cast<const char *>(g_mem + name + 1), length);
+        LOGV("QuickTime: FSMakeFSSpec(%s)", path.c_str());
         s.specs.push_back(path);
         wr16(spec, 0);
         wr32(spec + 2, FSSPEC_TOKEN | uint32_t(s.specs.size()));
@@ -554,6 +556,18 @@ void dispatcher(X86 *c) {
         if (controller)
             s.controllers[controller] = arg(c, 0);
         result = controller;
+        break;
+    }
+    case CONVERT_TIME_SCALE: {
+        // A TimeRecord: a 64-bit value (low word first), its scale, its base.
+        const uint32_t record = arg(c, 0), scale = arg(c, 1);
+        if (!record || !gm_valid(record, 16) || !scale || !rd32(record + 8))
+            break;
+        const int64_t value = int64_t(uint64_t(rd32(record)) | uint64_t(rd32(record + 4)) << 32);
+        const int64_t converted = value * int64_t(scale) / int64_t(rd32(record + 8));
+        wr32(record, uint32_t(uint64_t(converted)));
+        wr32(record + 4, uint32_t(uint64_t(converted) >> 32));
+        wr32(record + 8, scale);
         break;
     }
     case GET_MOVIE_TIME_BASE:

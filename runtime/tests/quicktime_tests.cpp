@@ -167,6 +167,15 @@ int main() {
     CHECK(dispatch(c, 0x000f00e2, {0, 0, name, spec}) == uint32_t(-43)); // fnfErr
     CHECK(dispatch(c, 0x00020192, {spec, ref, 1}) == uint32_t(-43));
 
+    // ConvertTimeScale: 1200 at 600 a second is 120 ticks (a 64-bit value,
+    // low word first, then scale and base).
+    wr32(s + 0x4a0, 1200);
+    wr32(s + 0x4a4, 0);
+    wr32(s + 0x4a8, 600);
+    wr32(s + 0x4ac, 0);
+    dispatch(c, 0x000200b7, {s + 0x4a0, 60});
+    CHECK(rd32(s + 0x4a0) == 120 && rd32(s + 0x4a4) == 0 && rd32(s + 0x4a8) == 60);
+
     // Its controller reports the end as the current time.
     const uint32_t controller = dispatch(c, 0x0002018a, {movie, s + 0x460, 0});
     CHECK(controller != 0);
