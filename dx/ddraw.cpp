@@ -1257,6 +1257,26 @@ bool surface_is_on_screen(const ComObj *s) {
     return head && head->is_primary;
 }
 
+// Whether a write to this surface changes the picture on screen now. The
+// primary's does. A back buffer's does too while the guest has never flipped
+// its chain (the screen is then whatever the guest last drew there), but once
+// it page-flips, a back buffer is shown only by the next Flip, and that Flip
+// seals its frame itself. Counting such a write as on screen let the pump seal
+// a frame holding only the start of the next picture: Gruntz clears its back
+// buffer with a BLACKNESS blit, reads its messages, then draws and flips, so
+// every other frame the presenter got was the clear alone, a black screen.
+bool surface_reaches_screen(const ComObj *s) {
+    if (!surface_is_on_screen(s))
+        return false;
+    if (s->is_primary)
+        return true;
+    uint32_t n = com_object_count();
+    const ComObj *head = s;
+    for (uint32_t hop = 0; hop <= n && head && !head->is_primary; ++hop)
+        head = head->front_obj ? com_get(head->front_obj) : nullptr;
+    return head && !head->flipped;
+}
+
 // A movie plays with the device destroyed, at 640x480x16, with the decoder
 // writing the primary through Lock/Unlock. That is the signal: a surface is
 // carrying video when there is no device, the mode is 16 bpp, and it is the
@@ -2057,7 +2077,8 @@ uint8_t *record_blit(ComObj *dst, const int32_t d[4], const ComObj *src, const i
         // Content that reached the screen. Not "a present happened": a
         // write-less Unlock on the primary presents too, and a frame boundary
         // that a lock which wrote nothing could open is not a boundary.
-        g_present_since_seal = true;
+        if (surface_reaches_screen(dst))
+            g_present_since_seal = true;
     }
     if (surface_is_video(dst)) {
         f.wrote_video = true;
@@ -2198,7 +2219,8 @@ void ddraw_note_cpu_write_impl(ComObj *s) {
     Frame &f = current_frame();
     if (surface_is_on_screen(s)) {
         f.render_surface = s->id;
-        g_present_since_seal = true; // content, on screen; see record_blit
+        if (surface_reaches_screen(s))
+            g_present_since_seal = true; // content, on screen; see record_blit
     }
     if (surface_is_video(s)) {
         f.wrote_video = true;
@@ -3194,6 +3216,7 @@ void Surface_Flip(X86 *c) {
     // flipping it says nothing about the screen, so sealing there would split
     // a frame in half.
     if (s->is_primary) {
+        s->flipped = true;
         seal_frame("primary flip");
         flip_wait();
     }
