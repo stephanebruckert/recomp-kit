@@ -123,6 +123,7 @@ constexpr uint32_t MC_ACTION_IDLE = 1, MC_ACTION_DRAW = 2, MC_ACTION_PLAY = 8,
                    MC_ACTION_GO_TO_TIME = 12, MC_ACTION_SET_VOLUME = 14, MC_ACTION_GET_VOLUME = 15,
                    MC_ACTION_SET_LOOPING = 21, MC_ACTION_GET_LOOPING = 22,
                    MC_ACTION_GET_PLAY_RATE = 42, MC_ACTION_PREROLL_AND_PLAY = 55;
+constexpr int16_t CONTROLLER_BAR = 16; // the standard controller's height
 constexpr uint32_t MC_INFO_HAS_SOUND = 1u << 5, MC_INFO_IS_PLAYING = 1u << 6,
                    MC_INFO_IS_LOOPING = 1u << 7;
 constexpr uint32_t GESTALT_QUICKTIME = 0x7174696d; // 'qtim'
@@ -985,10 +986,14 @@ void dispatcher(X86 *c) {
             break;
         }
         if (what == MC_SET_CONTROLLER_BOUNDS_RECT) {
-            // (mc, const Rect *): with no visible controller, the film's box.
+            // (mc, const Rect *): the film and, below it, the attached
+            // controller's 16-pixel bar, which Director leaves room for and
+            // hides. The film keeps the rest.
             if (first && gm_valid(first, 8)) {
                 for (int i = 0; i < 4; ++i)
                     film.box[i] = int16_t(rd16(first + 2 * i));
+                if (film.box[2] - film.box[0] > CONTROLLER_BAR)
+                    film.box[2] = int16_t(film.box[2] - CONTROLLER_BAR);
                 film.drawn = 0;
             }
             break;

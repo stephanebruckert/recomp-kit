@@ -311,6 +311,19 @@ int main() {
         wr32(s + 0x4c8, value);
         return dispatch(c, 0x00010000, {mc, s + 0x4c0});
     };
+    // The controller's bounds hold the film and its 16-pixel bar below.
+    wr16(s + 0x4f0, 2);
+    wr16(s + 0x4f2, 4);
+    wr16(s + 0x4f4, 22);
+    wr16(s + 0x4f6, 12);
+    wr8(s + 0x4c0, 0);
+    wr8(s + 0x4c1, 4);
+    wr16(s + 0x4c2, 0x11); // MCSetControllerBoundsRect
+    wr32(s + 0x4c4, s + 0x4f0);
+    dispatch(c, 0x00010000, {mc, s + 0x4c0});
+    dispatch(c, 0x000200f9, {film, s + 0x4f8}); // GetMovieBox
+    CHECK(rd16(s + 0x4f8) == 2 && rd16(s + 0x4fa) == 4 && rd16(s + 0x4fc) == 6 &&
+          rd16(s + 0x4fe) == 12);
     action(8, 0x10000);
     CHECK(g_fake.plays == 1 && g_fake.sound_from == 0 && g_fake.volume == 0x100);
     action(42, s + 0x4d0); // mcActionGetPlayRate
