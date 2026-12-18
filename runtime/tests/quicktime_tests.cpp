@@ -6,6 +6,7 @@
 #include "../memory.h"
 #include "../win32.h"
 #include "../../platform/os.h"
+#include "../guest.h"
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -72,6 +73,43 @@ static void time_callback(X86 *c) {
     c->r[R_ESP] += 4;
     recomp_return(c);
 }
+// A decoder standing in for the host's: a 4x2 film, red for its first half
+// second and blue after, and a record of its sound.
+static struct {
+    int opened = 0, closed = 0, plays = 0, stops = 0;
+    double sound_from = -1;
+    int volume = 0;
+    uint32_t pixels[8];
+} g_fake;
+static void *fake_open(const char *path) {
+    ++g_fake.opened;
+    return std::strstr(path, "logo.mov") ? &g_fake : nullptr;
+}
+static void fake_close(void *) {
+    ++g_fake.closed;
+}
+static bool fake_frame(void *, double seconds, const uint32_t **argb, int32_t *w, int32_t *h,
+                       uint32_t *serial) {
+    const uint32_t colour = seconds < 0.5 ? 0xffff0000u : 0xff0000ffu;
+    for (uint32_t &p : g_fake.pixels)
+        p = colour;
+    *argb = g_fake.pixels;
+    *w = 4;
+    *h = 2;
+    *serial = seconds < 0.5 ? 1 : 2;
+    return true;
+}
+static void fake_play(void *, double seconds, int volume) {
+    ++g_fake.plays;
+    g_fake.sound_from = seconds;
+    g_fake.volume = volume;
+}
+static void fake_stop(void *) {
+    ++g_fake.stops;
+}
+static const QuickTimeFilmCodec g_fake_codec = {fake_open, fake_close, fake_frame, fake_play,
+                                                fake_stop};
+
 // MOV EAX,selector / JMP [theQuickTimeDispatcher] from a cdecl call site.
 static uint32_t dispatch(X86 *c, uint32_t selector, std::initializer_list<uint32_t> args) {
     const uint32_t tramp = imports_resolve("QuickTime.qts", "theQuickTimeDispatcher");
@@ -210,6 +248,114 @@ int main() {
     dispatch(c, 0x000200ec, {jump});
     dispatch(c, 0x00020023, {movie}); // DisposeMovie
     CHECK(dispatch(c, 0x0002002b, {movie}) == 0);
+    // A film the host decodes plays: its clock runs at the controller's rate,
+    // its pictures are drawn at its box into its graphics world, its sound
+    // follows the clock, and at its end it stops.
+    quicktime_set_film_codec(&g_fake_codec);
+    wr8(name, 8);
+    memcpy(g_mem + name + 1, "logo.mov", 8);
+    CHECK(dispatch(c, 0x000f00e2, {0, 0, name, spec}) == 0);
+    CHECK(dispatch(c, 0x00020192, {spec, ref, 1}) == 0);
+    CHECK(dispatch(c, 0x000200f0, {movie_out, rd16(ref), 0, 0, 0, 0}) == 0);
+    const uint32_t film = rd32(movie_out);
+    CHECK(film != 0 && g_fake.opened == 1);
+    CHECK(dispatch(c, 0x00020039, {film, 0}) == 0); // GetMovieTime: at the start
+    CHECK(dispatch(c, 0x000200dd, {film}) == 0);    // not done
+    // A 32-bit top-down DIB section of 16x8 as its world, the film's box
+    // moved to (4, 2) by a translation matrix (X2Fix answers in EAX).
+    const uint32_t bmi = s + 0x600, bits_out = s + 0x640, world_out = s + 0x644;
+    memset(g_mem + bmi, 0, 40);
+    wr32(bmi, 40);
+    wr32(bmi + 4, 16);
+    wr32(bmi + 8, uint32_t(-8));
+    wr16(bmi + 12, 1);
+    wr16(bmi + 14, 32);
+    const uint32_t dib_args[] = {0, bmi, 0, bits_out, 0, 0};
+    const uint32_t dib =
+        guest_call(c, imports_resolve("gdi32.dll", "CreateDIBSection"), dib_args, 6);
+    CHECK(dib != 0 && rd32(bits_out) != 0);
+    const uint32_t bits = rd32(bits_out);
+    CHECK(dispatch(c, 0x00170001, {world_out, 0, 0, 0, dib, 0}) == 0); // NewGWorldFromHBITMAP
+    dispatch(c, 0x00020016, {film, rd32(world_out), 0});               // SetMovieGWorld
+    const uint32_t matrix = s + 0x680, fixed = s + 0x6b0, number = s + 0x6b8;
+    dispatch(c, 0x00040015, {matrix}); // SetIdentityMatrix
+    const double four = 4.0, two = 2.0;
+    memcpy(g_mem + number, &four, 8);
+    const uint32_t dx = dispatch(c, 0x00100011, {fixed, number});
+    memcpy(g_mem + number, &two, 8);
+    const uint32_t dy = dispatch(c, 0x00100011, {fixed, number});
+    CHECK(dx == 0x40000 && dy == 0x20000);
+    CHECK(dispatch(c, 0x00100002, {0x18000, 0x20000}) == 0x30000); // FixMul(1.5, 2)
+    dispatch(c, 0x00040019, {matrix, dx, dy});                     // TranslateMatrix
+    dispatch(c, 0x00020032, {film, matrix});                       // SetMovieMatrix
+    dispatch(c, 0x000200f9, {film, s + 0x460});                    // GetMovieBox
+    CHECK(rd16(s + 0x460) == 2 && rd16(s + 0x462) == 4 && rd16(s + 0x464) == 242 &&
+          rd16(s + 0x466) == 324);
+    // Smaller, so the picture fits the 16x8 bitmap: a box of 8x4 at (4, 2).
+    wr16(s + 0x460, 2);
+    wr16(s + 0x462, 4);
+    wr16(s + 0x464, 6);
+    wr16(s + 0x466, 12);
+    dispatch(c, 0x000200fa, {film, s + 0x460}); // SetMovieBox
+    dispatch(c, 0x00020005, {film, 0});         // MoviesTask: the first picture
+    auto pixel = [&](int x, int y) { return rd32(bits + uint32_t(y * 16 + x) * 4) & 0xffffff; };
+    CHECK(pixel(4, 2) == 0xff0000 && pixel(11, 5) == 0xff0000);
+    CHECK(pixel(3, 2) == 0 && pixel(12, 5) == 0 && pixel(4, 6) == 0); // only the box
+    // The controller plays it: mcActionPlay at 1.0 (an action and its value).
+    const uint32_t mc = dispatch(c, 0x0002018a, {film, s + 0x460, 0});
+    auto action = [&](uint32_t what, uint32_t value) {
+        wr8(s + 0x4c0, 0);
+        wr8(s + 0x4c1, 8);
+        wr16(s + 0x4c2, 9); // MCDoAction
+        wr32(s + 0x4c4, what);
+        wr32(s + 0x4c8, value);
+        return dispatch(c, 0x00010000, {mc, s + 0x4c0});
+    };
+    action(8, 0x10000);
+    CHECK(g_fake.plays == 1 && g_fake.sound_from == 0 && g_fake.volume == 0x100);
+    action(42, s + 0x4d0); // mcActionGetPlayRate
+    CHECK(rd32(s + 0x4d0) == 0x10000);
+    os_sleep_us(700 * 1000);
+    const uint32_t now = dispatch(c, 0x00020039, {film, 0});
+    CHECK(now >= 400 && now < 1200); // 0.7 s at 600 a second, give or take
+    dispatch(c, 0x00020005, {0, 0}); // MoviesTask for every film: blue now
+    CHECK(pixel(4, 2) == 0x0000ff);
+    // MCIsPlayerEvent and the controller's info while it plays.
+    wr8(s + 0x4c0, 0);
+    wr8(s + 0x4c1, 4);
+    wr16(s + 0x4c2, 0x25); // MCGetControllerInfo
+    wr32(s + 0x4c4, s + 0x4d4);
+    dispatch(c, 0x00010000, {mc, s + 0x4c0});
+    CHECK(rd32(s + 0x4d4) & (1u << 6)); // mcInfoIsPlaying
+    // To near its end (mcActionGoToTime, in ticks): the sound follows.
+    wr32(s + 0x4e0, 118); // 118 ticks of 120 is 1180 of 1200
+    wr32(s + 0x4e4, 0);
+    wr32(s + 0x4e8, 60);
+    wr32(s + 0x4ec, 0);
+    action(12, s + 0x4e0);
+    CHECK(g_fake.plays == 2 && g_fake.sound_from > 1.9 && g_fake.sound_from < 2.0);
+    os_sleep_us(100 * 1000);
+    CHECK(dispatch(c, 0x000200dd, {film}) == 1);       // IsMovieDone
+    CHECK(dispatch(c, 0x00020039, {film, 0}) == 1200); // stopped at its end
+    CHECK(dispatch(c, 0x0002002c, {film}) == 0);       // GetMovieRate
+    CHECK(g_fake.stops >= 1);
+    wr8(s + 0x4c0, 0);
+    wr8(s + 0x4c1, 4);
+    wr16(s + 0x4c2, 0x25); // MCGetControllerInfo
+    wr32(s + 0x4c4, s + 0x4d4);
+    dispatch(c, 0x00010000, {mc, s + 0x4c0});
+    CHECK(!(rd32(s + 0x4d4) & (1u << 6)));
+    // Playing a film at its end starts it over; stopping it keeps its place.
+    dispatch(c, 0x0002000b, {film}); // StartMovie
+    CHECK(dispatch(c, 0x00020039, {film, 0}) < 120);
+    dispatch(c, 0x0002000c, {film}); // StopMovie
+    const uint32_t kept = dispatch(c, 0x00020039, {film, 0});
+    os_sleep_us(50 * 1000);
+    CHECK(dispatch(c, 0x00020039, {film, 0}) == kept);
+    dispatch(c, 0x00020023, {film}); // DisposeMovie
+    CHECK(g_fake.closed == 1);
+    quicktime_set_film_codec(nullptr);
+
     win32_set_file_ops(nullptr, nullptr);
     std::error_code error;
     std::filesystem::remove_all(root, error);

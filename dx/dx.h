@@ -44,6 +44,9 @@ void waveout_register();
 void waveout_frame_pump(X86 *c);
 void waveout_shutdown();
 void qtsound_register();
+void qtfilm_register();
+struct QuickTimeFilmCodec;
+const QuickTimeFilmCodec *qtfilm_codec(); // the decoder qtfilm_register hands QuickTime
 void qtsound_frame_pump(X86 *c);
 void qtsound_shutdown();
 void redbook_frame_pump(X86 *c);

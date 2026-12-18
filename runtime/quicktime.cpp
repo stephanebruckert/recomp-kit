@@ -11,17 +11,24 @@
 // (EnterMovies 1, DisposeMovie 0x23, NewMovieFromFile 0xF0, ...); the other
 // managers' were read from QT6Asset's use of them.
 //
-// The kit decodes no QuickTime media. What is here is enough for a program
-// to find QuickTime 6.5, open a film and see it finished: the start-up
-// handshake, the Memory Manager's handles, graphics worlds over a DIB
-// section, and films whose time scale, duration and size come from the
-// file's own movie header but which have no tracks and stand at their end.
-// Calls not modelled log once and answer 0, the "nothing" of every Toolbox
-// call here (noErr, a null handle, no time).
+// What is here is enough for a program to find QuickTime 6.5 and play a
+// film: the start-up handshake, the Memory Manager's handles, graphics worlds
+// over a DIB section or a window, films whose time scale, duration and size
+// come from the file's own movie header, and a movie controller. A film the
+// host can decode (QuickTimeFilmCodec, FFmpeg with the DirectX shims) plays:
+// its clock runs from the host's while its rate is not zero, its pictures are
+// drawn into its graphics world at its box as the client gives QuickTime time
+// (MoviesTask, the controller's idle), and its soundtrack plays on a host
+// voice. One the host cannot decode opens already over, at its end. Calls
+// not modelled log once and answer 0, the "nothing" of every Toolbox call
+// here (noErr, a null handle, no time).
 #include "imports.h"
 #include "memory.h"
 #include "gdi_image.h"
+#include "gdi32_internal.h"
 #include "win32.h"
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -34,8 +41,18 @@ enum : uint32_t {
     // Movie Toolbox (0x0002).
     ENTER_MOVIES = 0x00020001,
     MOVIES_TASK = 0x00020005,
+    PREROLL_MOVIE = 0x00020006,
     START_MOVIE = 0x0002000b,
     STOP_MOVIE = 0x0002000c,
+    GO_TO_BEGINNING_OF_MOVIE = 0x0002000d,
+    UPDATE_MOVIE = 0x0002001f,
+    GET_MOVIE_RATE = 0x0002002c,
+    SET_MOVIE_RATE = 0x0002002d,
+    GET_MOVIE_VOLUME = 0x0002002e,
+    SET_MOVIE_VOLUME = 0x0002002f,
+    SET_MOVIE_MATRIX = 0x00020032,
+    SET_MOVIE_TIME = 0x0002003c,
+    SET_MOVIE_TIME_VALUE = 0x0002003d,
     GET_MOVIE_GWORLD = 0x00020015,
     SET_MOVIE_GWORLD = 0x00020016,
     DISPOSE_MOVIE = 0x00020023,
@@ -66,6 +83,7 @@ enum : uint32_t {
     // File Manager (0x000f).
     FS_MAKE_FSSPEC = 0x000f00e2,
     // Fixed-point math (0x0010).
+    FIX_MUL = 0x00100002,  // (Fixed, Fixed) -> Fixed
     FIX_TO_X = 0x00100010, // (double *out, Fixed *in)
     X_TO_FIX = 0x00100011, // (Fixed *out, double *in)
     // Gestalt (0x0011).
@@ -88,12 +106,25 @@ enum : uint32_t {
     CREATE_PORT_ASSOCIATION = 0x001d0001,
     INITIALIZE_QTML = 0x001d0008,
     QTML_CREATE_MUTEX = 0x001d0033,
+    // Matrices (0x0004, ImageCompression's).
+    SET_IDENTITY_MATRIX = 0x00040015, // (MatrixRecord *)
+    SCALE_MATRIX = 0x00040017,        // (m, Fixed sx, Fixed sy, Fixed aboutX, Fixed aboutY)
+    TRANSLATE_MATRIX = 0x00040019,    // (m, Fixed dx, Fixed dy)
     // QuickDraw (0x001e).
     SET_RECT = 0x001e0025,    // (Rect *, short left, top, right, bottom)
     OFFSET_RECT = 0x001e0026, // (Rect *, short dh, short dv)
 };
 // Movie controller component calls (ComponentParameters.what).
-constexpr uint32_t MC_GET_CURRENT_TIME = 0x16, MC_GET_CONTROLLER_INFO = 0x25;
+constexpr uint32_t MC_IS_PLAYER_EVENT = 0x07, MC_DO_ACTION = 0x09, MC_SET_CONTROLLER_PORT = 0x0c,
+                   MC_SET_CONTROLLER_BOUNDS_RECT = 0x11, MC_GET_CURRENT_TIME = 0x16, MC_DRAW = 0x18,
+                   MC_IDLE = 0x1a, MC_GET_CONTROLLER_INFO = 0x25;
+// mcAction codes and the controller-info flags.
+constexpr uint32_t MC_ACTION_IDLE = 1, MC_ACTION_DRAW = 2, MC_ACTION_PLAY = 8,
+                   MC_ACTION_GO_TO_TIME = 12, MC_ACTION_SET_VOLUME = 14, MC_ACTION_GET_VOLUME = 15,
+                   MC_ACTION_SET_LOOPING = 21, MC_ACTION_GET_LOOPING = 22,
+                   MC_ACTION_GET_PLAY_RATE = 42, MC_ACTION_PREROLL_AND_PLAY = 55;
+constexpr uint32_t MC_INFO_HAS_SOUND = 1u << 5, MC_INFO_IS_PLAYING = 1u << 6,
+                   MC_INFO_IS_LOOPING = 1u << 7;
 constexpr uint32_t GESTALT_QUICKTIME = 0x7174696d; // 'qtim'
 // Gestalt's answer for QuickTime 6.5: major, minor/bug in BCD, release stage.
 constexpr uint32_t QUICKTIME_6_5 = 0x06508000;
@@ -109,12 +140,24 @@ constexpr uint32_t FSSPEC_TOKEN = 0x51540000; // 'QT' in the high half
 constexpr uint32_t PORT_BYTES = 0x6c, PORT_PIXMAP = 2, PORT_RECT = 16;
 constexpr uint32_t PIXMAP_BYTES = 50;
 
+const QuickTimeFilmCodec *g_codec = nullptr;
+
 struct Film {
     std::string path;
     uint32_t time_scale = 600, duration = 0;
     int16_t width = 0, height = 0;
     int16_t box[4] = {0, 0, 0, 0}; // top, left, bottom, right
     uint32_t world = 0, device = 0;
+    // A film the host decodes plays; without one it stands at its end.
+    void *codec = nullptr;
+    double rate = 0;        // 1.0 is normal speed
+    int64_t anchor = 0;     // the movie time when the rate was last set
+    uint32_t anchor_ms = 0; // and the host's clock then
+    bool looping = false;
+    int16_t volume = 0x100;
+    // The movie matrix's scale and translation (16.16 in the guest).
+    double sx = 1, sy = 1, tx = 0, ty = 0;
+    uint32_t drawn = 0; // the serial of the picture last drawn, 0 for none
 };
 struct State {
     std::vector<std::string> specs;        // FSMakeFSSpec paths, by token
@@ -129,6 +172,7 @@ struct State {
     };
     std::map<uint32_t, CallBack> callbacks; // guest QTCallBack -> its state
     uint32_t port = 0, device = 0;          // GetGWorld/SetGWorld
+    std::map<uint32_t, uint32_t> windows;   // port association -> its HWND
 };
 State &state() {
     static State s;
@@ -279,13 +323,176 @@ uint32_t new_film(const std::string &path) {
     film.path = path;
     if (!path.empty()) {
         const std::string host = win32_host_path_op(path, WIN32_FILE_READ);
-        if (!host.empty())
+        if (!host.empty()) {
             read_movie_header(host, film);
+            if (g_codec)
+                film.codec = g_codec->open(host.c_str());
+            if (film.codec)
+                LOGV("QuickTime: %s plays (%u at %u a second, %dx%d)", path.c_str(), film.duration,
+                     film.time_scale, film.width, film.height);
+        }
     }
     film.world = state().port;
     film.device = state().device;
     state().films[movie] = film;
     return movie;
+}
+
+// --- A film's clock ---------------------------------------------------------
+// Movie time runs from the host's clock while the rate is not zero. A film
+// that reaches its end stops there (or starts over, looping); a film with
+// nothing to decode is always at its end.
+int64_t film_time(const Film &film) {
+    if (!film.codec)
+        return film.duration;
+    if (film.rate == 0)
+        return film.anchor;
+    const double elapsed = double(uint32_t(host_millis() - film.anchor_ms)) / 1000.0;
+    const int64_t t = film.anchor + int64_t(std::floor(elapsed * film.rate * film.time_scale));
+    if (film.looping && film.duration)
+        return ((t % int64_t(film.duration)) + film.duration) % film.duration;
+    return std::clamp<int64_t>(t, 0, film.duration);
+}
+double film_seconds(const Film &film, int64_t t) {
+    return film.time_scale ? double(t) / film.time_scale : 0;
+}
+void film_sound(Film &film) {
+    if (!film.codec || !g_codec)
+        return;
+    if (film.rate > 0 && film_time(film) < int64_t(film.duration))
+        g_codec->play_sound(film.codec, film_seconds(film, film_time(film)), film.volume);
+    else
+        g_codec->stop_sound(film.codec);
+}
+// Re-anchors the clock at the time it shows now, then applies the change.
+void film_set_rate(Film &film, double rate) {
+    if (!film.codec)
+        return;
+    film.anchor = film_time(film);
+    film.anchor_ms = host_millis();
+    if (rate > 0 && !film.looping && film.anchor >= int64_t(film.duration))
+        film.anchor = 0; // playing a film at its end starts it over
+    film.rate = rate;
+    LOGV("QuickTime: %s at rate %g from %lld (host %u)", film.path.c_str(), rate,
+         (long long)film.anchor, host_millis());
+    film_sound(film);
+}
+void film_set_time(Film &film, int64_t t) {
+    if (!film.codec)
+        return;
+    film.anchor = std::clamp<int64_t>(t, 0, film.duration);
+    film.anchor_ms = host_millis();
+    film_sound(film);
+}
+// A playing film that has come to its end stops: its rate drops to zero.
+void film_check_end(Film &film) {
+    if (film.codec && film.rate != 0 && !film.looping &&
+        film_time(film) >= int64_t(film.duration)) {
+        film.anchor = film.duration;
+        film.anchor_ms = host_millis();
+        film.rate = 0;
+        LOGV("QuickTime: %s is over (host %u)", film.path.c_str(), host_millis());
+        if (g_codec)
+            g_codec->stop_sound(film.codec);
+    }
+}
+bool film_done(const Film &film) {
+    return !film.codec || (!film.looping && film_time(film) >= int64_t(film.duration));
+}
+void film_update_box(Film &film) {
+    const double l = film.tx, t = film.ty;
+    film.box[0] = int16_t(std::lround(t));
+    film.box[1] = int16_t(std::lround(l));
+    film.box[2] = int16_t(std::lround(t + film.height * film.sy));
+    film.box[3] = int16_t(std::lround(l + film.width * film.sx));
+}
+
+// --- Drawing -------------------------------------------------------------------
+// The current picture into the film's graphics world at its box, scaled to it.
+// A world over a window (CreatePortAssociation) is drawn through the window's
+// DC; one over a DIB section is written into the bitmap's own rows.
+void film_draw(Film &film, bool force) {
+    if (!film.codec || !g_codec)
+        return;
+    const uint32_t *argb = nullptr;
+    int32_t w = 0, h = 0;
+    uint32_t serial = 0;
+    if (!g_codec->frame(film.codec, film_seconds(film, film_time(film)), &argb, &w, &h, &serial) ||
+        !argb || w <= 0 || h <= 0)
+        return;
+    if (serial == film.drawn && !force)
+        return;
+    film.drawn = serial;
+    const int32_t top = film.box[0], left = film.box[1];
+    const int32_t bw = film.box[3] - film.box[1], bh = film.box[2] - film.box[0];
+    if (bw <= 0 || bh <= 0 || bw > 8192 || bh > 8192)
+        return;
+    GdiImage image;
+    image.width = bw;
+    image.height = bh;
+    image.pixels.resize(size_t(bw) * size_t(bh));
+    for (int32_t y = 0; y < bh; ++y) {
+        const uint32_t *row = argb + size_t(int64_t(y) * h / bh) * size_t(w);
+        uint32_t *out = image.pixels.data() + size_t(y) * size_t(bw);
+        for (int32_t x = 0; x < bw; ++x)
+            out[x] = row[int64_t(x) * w / bw] | 0xff000000u;
+    }
+    State &s = state();
+    auto window = s.windows.find(film.world);
+    if (window != s.windows.end()) {
+        const uint32_t dc = gdi_window_dc(window->second);
+        if (dc) {
+            gdi_draw_image(dc, image, left, top, bw, bh);
+            gdi_release_window_dc(window->second, dc);
+        }
+        return;
+    }
+    // A world over bitmap rows: 32, 24 or 16 (5-5-5) bits a pixel.
+    const uint32_t port = film.world;
+    if (!port || !gm_valid(port, PORT_BYTES))
+        return;
+    const uint32_t pixmap = rd32(port + PORT_PIXMAP);
+    if (!pixmap || !gm_valid(pixmap, 4) || !gm_valid(rd32(pixmap), PIXMAP_BYTES))
+        return;
+    const uint32_t pm = rd32(pixmap), bits = rd32(pm);
+    const uint32_t stride = rd16(pm + 4) & 0x3fff;
+    const int32_t origin_y = int16_t(rd16(pm + 6)), origin_x = int16_t(rd16(pm + 8));
+    const int32_t rows = int16_t(rd16(pm + 10)) - origin_y,
+                  cols = int16_t(rd16(pm + 12)) - origin_x;
+    const uint16_t bpp = rd16(pm + 32);
+    if (!bits || (bpp != 32 && bpp != 24 && bpp != 16) || !gm_valid(bits, stride * uint32_t(rows)))
+        return;
+    for (int32_t y = 0; y < bh; ++y) {
+        const int32_t py = top + y - origin_y;
+        if (py < 0 || py >= rows)
+            continue;
+        for (int32_t x = 0; x < bw; ++x) {
+            const int32_t px = left + x - origin_x;
+            if (px < 0 || px >= cols)
+                continue;
+            const uint32_t c = image.pixels[size_t(y) * size_t(bw) + size_t(x)];
+            const uint32_t at = bits + uint32_t(py) * stride;
+            if (bpp == 32)
+                wr32(at + 4 * uint32_t(px), c);
+            else if (bpp == 24) {
+                wr8(at + 3 * uint32_t(px), uint8_t(c));
+                wr8(at + 3 * uint32_t(px) + 1, uint8_t(c >> 8));
+                wr8(at + 3 * uint32_t(px) + 2, uint8_t(c >> 16));
+            } else
+                wr16(at + 2 * uint32_t(px),
+                     uint16_t((c >> 9 & 0x7c00) | (c >> 6 & 0x3e0) | (c >> 3 & 0x1f)));
+        }
+    }
+}
+// QuickTime's time for the client's films: each playing one is drawn and
+// stopped at its end.
+void films_task(uint32_t only = 0) {
+    for (auto &[movie, film] : state().films) {
+        if (only && movie != only)
+            continue;
+        film_check_end(film);
+        film_draw(film, false);
+    }
 }
 
 // A film stands at its end, so a callback set for any time in it is due. It
@@ -354,11 +561,19 @@ void dispatcher(X86 *c) {
             memcpy(g_mem + arg(c, 0), &v, 8);
         }
         break;
+    case FIX_MUL:
+        // QT6Asset scales a sprite's movieRate by its own factor this way
+        // before handing the rate to the controller.
+        result = uint32_t(int32_t((int64_t(int32_t(arg(c, 0))) * int32_t(arg(c, 1))) >> 16));
+        break;
     case X_TO_FIX:
+        // Fixed X2Fix(double): the glue hands over where the answer goes and
+        // where the double is, and its caller takes the answer from EAX.
         if (gm_valid(arg(c, 0), 4) && gm_valid(arg(c, 1), 8)) {
             double v;
             memcpy(&v, g_mem + arg(c, 1), 8);
-            wr32(arg(c, 0), uint32_t(int32_t(v * 65536.0)));
+            result = uint32_t(int32_t(v * 65536.0));
+            wr32(arg(c, 0), result);
         }
         break;
     case NEW_HANDLE:
@@ -389,7 +604,10 @@ void dispatcher(X86 *c) {
         break;
     }
     case CREATE_PORT_ASSOCIATION:
+        // (HWND, Ptr storage, long flags): a world drawn through the window.
         result = new_world(0);
+        if (result && arg(c, 0))
+            s.windows[result] = arg(c, 0);
         break;
     case GET_GWORLD:
         if (gm_valid(arg(c, 0), 4))
@@ -485,6 +703,8 @@ void dispatcher(X86 *c) {
         break;
     case DISPOSE_MOVIE:
         if (film_of(c, 0)) {
+            if (s.films[arg(c, 0)].codec && g_codec)
+                g_codec->close(s.films[arg(c, 0)].codec);
             s.films.erase(arg(c, 0));
             heap_free(arg(c, 0));
         }
@@ -496,20 +716,110 @@ void dispatcher(X86 *c) {
         result = film_of(c, 0) ? s.films[arg(c, 0)].duration : 0;
         break;
     case GET_MOVIE_TIME: {
-        // A film stands at its end: (Movie, TimeRecord *) -> TimeValue.
+        // (Movie, TimeRecord *) -> TimeValue.
         if (!film_of(c, 0))
             break;
-        const Film &film = s.films[arg(c, 0)];
+        Film &film = s.films[arg(c, 0)];
+        film_check_end(film);
+        const uint32_t now = uint32_t(film_time(film));
         const uint32_t record = arg(c, 1);
         if (record && gm_valid(record, 16)) {
-            wr32(record, film.duration);
+            wr32(record, now);
             wr32(record + 4, 0);
             wr32(record + 8, film.time_scale);
-            wr32(record + 12, 0);
+            wr32(record + 12, film_of(c, 0));
         }
-        result = film.duration;
+        result = now;
         break;
     }
+    case SET_MOVIE_TIME_VALUE: // (Movie, TimeValue)
+        if (film_of(c, 0))
+            film_set_time(s.films[arg(c, 0)], int32_t(arg(c, 1)));
+        break;
+    case SET_MOVIE_TIME: { // (Movie, TimeRecord *)
+        const uint32_t record = arg(c, 1);
+        if (!film_of(c, 0) || !record || !gm_valid(record, 16))
+            break;
+        Film &film = s.films[arg(c, 0)];
+        const uint32_t scale = rd32(record + 8) ? rd32(record + 8) : film.time_scale;
+        film_set_time(film, int64_t(rd32(record)) * film.time_scale / scale);
+        break;
+    }
+    case GO_TO_BEGINNING_OF_MOVIE:
+        if (film_of(c, 0))
+            film_set_time(s.films[arg(c, 0)], 0);
+        break;
+    case START_MOVIE:
+        if (film_of(c, 0))
+            film_set_rate(s.films[arg(c, 0)], 1.0);
+        break;
+    case STOP_MOVIE:
+        if (film_of(c, 0))
+            film_set_rate(s.films[arg(c, 0)], 0);
+        break;
+    case SET_MOVIE_RATE: // (Movie, Fixed)
+        if (film_of(c, 0))
+            film_set_rate(s.films[arg(c, 0)], int32_t(arg(c, 1)) / 65536.0);
+        break;
+    case GET_MOVIE_RATE:
+        if (film_of(c, 0)) {
+            film_check_end(s.films[arg(c, 0)]);
+            result = uint32_t(int32_t(std::lround(s.films[arg(c, 0)].rate * 65536.0)));
+        }
+        break;
+    case GET_MOVIE_VOLUME:
+        result = film_of(c, 0) ? uint32_t(uint16_t(s.films[arg(c, 0)].volume)) : 0;
+        break;
+    case SET_MOVIE_VOLUME:
+        if (film_of(c, 0)) {
+            s.films[arg(c, 0)].volume = int16_t(arg(c, 1));
+            film_sound(s.films[arg(c, 0)]);
+        }
+        break;
+    case PREROLL_MOVIE:
+        break; // noErr: there is nothing to load ahead
+    case UPDATE_MOVIE:
+        if (film_of(c, 0))
+            film_draw(s.films[arg(c, 0)], true);
+        break;
+    case SET_IDENTITY_MATRIX:
+        if (arg(c, 0) && gm_valid(arg(c, 0), 36)) {
+            memset(g_mem + arg(c, 0), 0, 36);
+            wr32(arg(c, 0), 0x10000);
+            wr32(arg(c, 0) + 16, 0x10000);
+            wr32(arg(c, 0) + 32, 0x40000000);
+        }
+        break;
+    case TRANSLATE_MATRIX: // (m, Fixed dx, Fixed dy): the translation row moves
+        if (arg(c, 0) && gm_valid(arg(c, 0), 36)) {
+            wr32(arg(c, 0) + 24, rd32(arg(c, 0) + 24) + arg(c, 1));
+            wr32(arg(c, 0) + 28, rd32(arg(c, 0) + 28) + arg(c, 2));
+        }
+        break;
+    case SCALE_MATRIX: // (m, sx, sy, aboutX, aboutY), for a matrix without rotation
+        if (arg(c, 0) && gm_valid(arg(c, 0), 36)) {
+            const uint32_t m = arg(c, 0);
+            auto fx = [](uint32_t v) { return int32_t(v) / 65536.0; };
+            auto to = [](double v) { return uint32_t(int32_t(std::lround(v * 65536.0))); };
+            const double sx = fx(arg(c, 1)), sy = fx(arg(c, 2));
+            const double ax = fx(arg(c, 3)), ay = fx(arg(c, 4));
+            wr32(m, to(fx(rd32(m)) * sx));
+            wr32(m + 16, to(fx(rd32(m + 16)) * sy));
+            wr32(m + 24, to((fx(rd32(m + 24)) - ax) * sx + ax));
+            wr32(m + 28, to((fx(rd32(m + 28)) - ay) * sy + ay));
+        }
+        break;
+    case SET_MOVIE_MATRIX: // (Movie, const MatrixRecord *): its scale and translation
+        if (film_of(c, 0) && arg(c, 1) && gm_valid(arg(c, 1), 36)) {
+            Film &film = s.films[arg(c, 0)];
+            const uint32_t m = arg(c, 1);
+            film.sx = int32_t(rd32(m)) / 65536.0;
+            film.sy = int32_t(rd32(m + 16)) / 65536.0;
+            film.tx = int32_t(rd32(m + 24)) / 65536.0;
+            film.ty = int32_t(rd32(m + 28)) / 65536.0;
+            film_update_box(film);
+        }
+        break;
     case GET_MOVIE_SELECTION:
         if (arg(c, 1) && gm_valid(arg(c, 1), 4))
             wr32(arg(c, 1), 0);
@@ -517,27 +827,40 @@ void dispatcher(X86 *c) {
             wr32(arg(c, 2), 0);
         break;
     case GET_MOVIE_MATRIX:
-        // The identity: 1.0 in 16.16 on the diagonal, 1.0 in 2.30 at w.
+        // Scale on the diagonal and the translation, 16.16; 1.0 in 2.30 at w.
         if (arg(c, 1) && gm_valid(arg(c, 1), 36)) {
+            Film none;
+            const Film &film = film_of(c, 0) ? s.films[arg(c, 0)] : none;
+            auto to = [](double v) { return uint32_t(int32_t(std::lround(v * 65536.0))); };
             memset(g_mem + arg(c, 1), 0, 36);
-            wr32(arg(c, 1), 0x10000);
-            wr32(arg(c, 1) + 16, 0x10000);
+            wr32(arg(c, 1), to(film.sx));
+            wr32(arg(c, 1) + 16, to(film.sy));
+            wr32(arg(c, 1) + 24, to(film.tx));
+            wr32(arg(c, 1) + 28, to(film.ty));
             wr32(arg(c, 1) + 32, 0x40000000);
         }
         break;
     case GET_MOVIE_TRACK_COUNT:
         break; // no tracks: nothing to show or hear
     case IS_MOVIE_DONE:
-        result = 1;
+        result = film_of(c, 0) ? film_done(s.films[arg(c, 0)]) : 1;
         break;
     case GET_MOVIE_BOX:
         if (film_of(c, 0))
             put_rect(arg(c, 1), s.films[arg(c, 0)].box);
         break;
     case SET_MOVIE_BOX:
-        if (film_of(c, 0) && arg(c, 1) && gm_valid(arg(c, 1), 8))
+        // The box sets the matrix: a scale to its size and a move to its corner.
+        if (film_of(c, 0) && arg(c, 1) && gm_valid(arg(c, 1), 8)) {
+            Film &film = s.films[arg(c, 0)];
             for (int i = 0; i < 4; ++i)
-                s.films[arg(c, 0)].box[i] = int16_t(rd16(arg(c, 1) + 2 * i));
+                film.box[i] = int16_t(rd16(arg(c, 1) + 2 * i));
+            film.tx = film.box[1];
+            film.ty = film.box[0];
+            film.sx = film.width ? double(film.box[3] - film.box[1]) / film.width : 1;
+            film.sy = film.height ? double(film.box[2] - film.box[0]) / film.height : 1;
+            film.drawn = 0;
+        }
         break;
     case GET_MOVIE_GWORLD:
         if (film_of(c, 0)) {
@@ -551,6 +874,7 @@ void dispatcher(X86 *c) {
         if (film_of(c, 0)) {
             s.films[arg(c, 0)].world = arg(c, 1);
             s.films[arg(c, 0)].device = arg(c, 2);
+            s.films[arg(c, 0)].drawn = 0;
         }
         break;
     case NEW_MOVIE_CONTROLLER: {
@@ -620,20 +944,100 @@ void dispatcher(X86 *c) {
             result = uint32_t(-2009); // badComponentInstance
             break;
         }
-        const Film &film = s.films[s.controllers[arg(c, 0)]];
+        const uint32_t movie = s.controllers[arg(c, 0)];
+        Film &film = s.films[movie];
+        // The parameters follow the header in order, a long each.
+        const uint32_t size = gm_valid(params, 4) ? rd8(params + 1) : 0;
+        auto param = [&](uint32_t i) {
+            const uint32_t at = params + 4 + 4 * i;
+            return size >= 4 * (i + 1) && gm_valid(at, 4) ? rd32(at) : 0;
+        };
         const uint32_t first = gm_valid(params, 8) ? rd32(params + 4) : 0;
         if (what == MC_GET_CURRENT_TIME) {
-            // (mc, TimeScale *): the film is over, so its time is its end.
+            // (mc, TimeScale *) -> the film's time.
             if (first && gm_valid(first, 4))
                 wr32(first, film.time_scale);
-            result = film.duration;
+            film_check_end(film);
+            result = uint32_t(film_time(film));
             break;
         }
         if (what == MC_GET_CONTROLLER_INFO) {
-            // (mc, long *flags): not playing, nothing to report.
+            // (mc, long *flags)
+            film_check_end(film);
             if (first && gm_valid(first, 4))
-                wr32(first, 0);
+                wr32(first, (film.rate != 0 ? MC_INFO_IS_PLAYING : 0) |
+                                (film.looping ? MC_INFO_IS_LOOPING : 0) |
+                                (film.codec ? MC_INFO_HAS_SOUND : 0));
             break;
+        }
+        if (what == MC_IS_PLAYER_EVENT || what == MC_IDLE) {
+            films_task(movie);
+            break; // the event is not the controller's: the client handles it
+        }
+        if (what == MC_DRAW) {
+            film_draw(film, true);
+            break;
+        }
+        if (what == MC_SET_CONTROLLER_PORT) {
+            // (mc, CGrafPtr): the film draws where its controller does.
+            film.world = first;
+            film.drawn = 0;
+            break;
+        }
+        if (what == MC_SET_CONTROLLER_BOUNDS_RECT) {
+            // (mc, const Rect *): with no visible controller, the film's box.
+            if (first && gm_valid(first, 8)) {
+                for (int i = 0; i < 4; ++i)
+                    film.box[i] = int16_t(rd16(first + 2 * i));
+                film.drawn = 0;
+            }
+            break;
+        }
+        if (what == MC_DO_ACTION) {
+            // (mc, short action, void *params): the action is the first.
+            const uint32_t action = param(0) & 0xffff, value = param(1);
+            switch (action) {
+            case MC_ACTION_IDLE:
+                films_task(movie);
+                break;
+            case MC_ACTION_DRAW:
+                film_draw(film, true);
+                break;
+            case MC_ACTION_PLAY:
+            case MC_ACTION_PREROLL_AND_PLAY:
+                film_set_rate(film, int32_t(value) / 65536.0);
+                break;
+            case MC_ACTION_GO_TO_TIME:
+                if (value && gm_valid(value, 16)) {
+                    const uint32_t scale = rd32(value + 8) ? rd32(value + 8) : film.time_scale;
+                    film_set_time(film, int64_t(rd32(value)) * film.time_scale / scale);
+                }
+                break;
+            case MC_ACTION_SET_VOLUME:
+                film.volume = int16_t(value);
+                film_sound(film);
+                break;
+            case MC_ACTION_GET_VOLUME:
+                if (value && gm_valid(value, 2))
+                    wr16(value, uint16_t(film.volume));
+                break;
+            case MC_ACTION_SET_LOOPING:
+                film.looping = (value & 0xff) != 0;
+                break;
+            case MC_ACTION_GET_LOOPING:
+                if (value && gm_valid(value, 1))
+                    wr8(value, film.looping);
+                break;
+            case MC_ACTION_GET_PLAY_RATE:
+                film_check_end(film);
+                if (value && gm_valid(value, 4))
+                    wr32(value, uint32_t(int32_t(std::lround(film.rate * 65536.0))));
+                break;
+            default:
+                break;
+            }
+            LOGV("QuickTime: controller action %u (%08x)", action, value);
+            break; // false: the controller leaves the rest to the client
         }
         char key[48];
         snprintf(key, sizeof key, "quicktime:mc:%04x", what);
@@ -641,9 +1045,8 @@ void dispatcher(X86 *c) {
         break;
     }
     case MOVIES_TASK:
-    case START_MOVIE:
-    case STOP_MOVIE:
-        break; // nothing plays
+        films_task(film_of(c, 0)); // a null movie is every film
+        break;
     default: {
         char key[48];
         snprintf(key, sizeof key, "quicktime:%08x", selector);
@@ -659,6 +1062,10 @@ void call_component(X86 *c) {
     set_eax(c, uint32_t(-2009)); // badComponentInstance
 }
 } // namespace
+
+void quicktime_set_film_codec(const QuickTimeFilmCodec *codec) {
+    g_codec = codec;
+}
 
 void quicktime_set_sound_handler(QuickTimeSoundHandler handler) {
     g_sound_handler = handler;

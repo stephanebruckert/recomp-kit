@@ -26,6 +26,7 @@
 #include "../../runtime/win32.h"
 #include "../../platform/os.h"
 #include "fixtures/tone_mp3.h"
+#include "fixtures/film_mov.h"
 #include "fixtures/quad_shaders.h"
 #include "../d3d11.h"
 #include "guest_abi.h"
@@ -7154,6 +7155,83 @@ static void test_waveout_loops_and_play_sound() {
 // played up to it.
 static int g_snd_callbacks = 0;
 static uint32_t g_snd_param2 = 0;
+// QuickTime films decode on the host: the picture for a time into the film,
+// going back as well as forward, and the soundtrack from a time on.
+static void test_quicktime_film_codec() {
+#ifdef RECOMP_HAVE_FFMPEG
+    char dir[512];
+    snprintf(dir, sizeof dir, "%s/recomp-qtfilm-XXXXXX", os_temp_dir());
+    CHECK(os_mkdtemp(dir) == 0);
+    const std::string path = std::string(dir) + "/film.mov";
+    FILE *f = fopen(path.c_str(), "wb");
+    CHECK(f != nullptr);
+    if (!f)
+        return;
+    fwrite(kFilmMov, 1, kFilmMovSize, f);
+    fclose(f);
+    const QuickTimeFilmCodec *codec = qtfilm_codec();
+    void *film = codec->open(path.c_str());
+    CHECK(film != nullptr);
+    if (!film)
+        return;
+    // Red, green and blue a fifth of a second each; the colour at a pixel
+    // after Sorenson's lossy coding.
+    auto colour_at = [&](double t, uint32_t *serial) {
+        const uint32_t *argb = nullptr;
+        int32_t w = 0, h = 0;
+        if (!codec->frame(film, t, &argb, &w, &h, serial) || w != 32 || h != 24)
+            return -1;
+        const uint32_t p = argb[12 * 32 + 16];
+        const int r = int(p >> 16 & 255), g = int(p >> 8 & 255), b = int(p & 255);
+        return r > 150 && g < 80 && b < 80   ? 0
+               : g > 80 && r < 80 && b < 80  ? 1
+               : b > 150 && r < 80 && g < 80 ? 2
+                                             : 3;
+    };
+    uint32_t first = 0, again = 0, later = 0;
+    CHECK_EQ(colour_at(0.0, &first), 0);
+    CHECK_EQ(colour_at(0.05, &again), 0);
+    CHECK_EQ(again, first); // the same picture until the next is due
+    CHECK_EQ(colour_at(0.25, &later), 1);
+    CHECK(later != first);
+    CHECK_EQ(colour_at(0.55, &later), 2);
+    CHECK_EQ(colour_at(0.15, &later), 0); // back: decoded again from the start
+    CHECK_EQ(colour_at(5.0, &later), 2);  // past the end: the last picture stays
+    // The soundtrack from 0.25 s on: 8 kHz mono, so 2000 frames in.
+    g_plays.clear();
+    g_stops.clear();
+    codec->play_sound(film, 0.25, 0x100);
+    CHECK_EQ(g_plays.size(), 1u);
+    if (g_plays.size() == 1) {
+        CHECK_EQ(g_plays[0].rate, 8000);
+        CHECK_EQ(g_plays[0].channels, 1);
+        CHECK_EQ(g_plays[0].bits, 16);
+        CHECK_EQ(g_plays[0].start_offset, 2000u * 2);
+        CHECK(g_plays[0].bytes >= 4700u * 2 && g_plays[0].bytes <= 4800u * 2);
+        CHECK_EQ(g_plays[0].volume, 0);
+        // A tone (lavfi's sine is an eighth of full scale), little-endian on
+        // the host whatever the file's order: smooth, where swapped bytes
+        // would jump about.
+        int peak = 0, step = 0, previous = 0;
+        for (size_t i = 0; i + 1 < g_plays[0].pcm.size(); i += 2) {
+            const int v = int16_t(g_plays[0].pcm[i] | g_plays[0].pcm[i + 1] << 8);
+            peak = std::max(peak, std::abs(v));
+            if (i)
+                step = std::max(step, std::abs(v - previous));
+            previous = v;
+        }
+        CHECK(peak > 3000);
+        CHECK(step < peak / 2);
+    }
+    codec->stop_sound(film);
+    CHECK_EQ(g_stops.size(), 1u);
+    codec->close(film);
+    CHECK(codec->open((std::string(dir) + "/missing.mov").c_str()) == nullptr);
+    remove(path.c_str());
+    os_rmdir(dir);
+#endif
+}
+
 static void test_quicktime_sound_manager() {
     cpu_reset();
     g_queue_enabled = true;
@@ -14495,6 +14573,7 @@ int main() {
         {"device description sizes", test_device_desc_sizes},
         {"waveOut loops, PlaySound", test_waveout_loops_and_play_sound},
         {"QuickTime Sound Manager", test_quicktime_sound_manager},
+        {"QuickTime film decoder", test_quicktime_film_codec},
         {"GetDeviceData stride", test_device_data_stride16},
         {"GetClipStatus canary", test_clipstatus_canary},
         {"overflow rejection", test_overflow_rejection},

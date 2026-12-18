@@ -607,6 +607,7 @@ void dx_register_shims() {
     avi_register();
     waveout_register();
     qtsound_register();
+    qtfilm_register();
     fmod_register();
     soundlib_register();
     galaxy_stub_register();
