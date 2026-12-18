@@ -125,7 +125,9 @@ async function start() {
         window.parent.postMessage({ recompChildExit: true }, location.origin);
         return;
       }
-      if (code === 0) {
+      // Some games quit from their own menu with a code other than 0
+      // (games.json quitCodes, from game.toml [launcher] quit_codes).
+      if (code === 0 || (game.quitCodes || []).includes(code)) {
         if (atRoot) {
           status("The game has quit. Reload the page to play again.");
           return;
